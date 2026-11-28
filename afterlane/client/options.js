@@ -16,7 +16,7 @@ export const isMobileDevice = isAndroidApp
   || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
   || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 const defaultQuality = isMobileDevice ? 'Medium' : 'High';
-const defaults = { balance:0, owned:[starterVehicleIndex], selected:starterVehicleIndex, traffic:14, weather:'Clear Day', wipers:'Auto', cabinLight:'On', cigarette:'Off', transmission:'Automatic', steering:'Touch', controllerStyle:'Wheel', steeringSensitivity:115, controlsOpacity:100, controllerLayout:defaultControllerLayout(), driveSide:'Right-hand drive', quality:defaultQuality, audio:'On', missionUnlocked:1, missionCompleted:{} };
+const defaults = { balance:0, owned:[starterVehicleIndex], selected:starterVehicleIndex, traffic:28, weather:'Clear Day', wipers:'Auto', cabinLight:'On', cigarette:'Off', transmission:'Automatic', steering:'Touch', controllerStyle:'Wheel', steeringSensitivity:115, controlsOpacity:100, controllerLayout:defaultControllerLayout(), driveSide:'Right-hand drive', quality:defaultQuality, audio:'On', missionUnlocked:1, missionCompleted:{} };
 
 if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
   void navigator.storage.persist().catch(() => {});
@@ -75,10 +75,13 @@ export function buildOptions(pause, trafficChanged, garageActions) {
     if (!Number.isFinite(settings.balance)) settings.balance=0;
     normalizeChaseControls(settings);
     normalizeControllerLayout(settings);
+    if (source?.traffic === 14 && !source?.trafficBoosted) settings.traffic = defaults.traffic;
+    settings.trafficBoosted = true;
     const normalizeRange = (field,min,max)=>{
       const value = settings[field];
       settings[field] = Number.isFinite(value) ? T.MathUtils.clamp(value,min,max) : defaults[field];
     };
+    normalizeRange('traffic',0,40);
     normalizeRange('steeringSensitivity',65,150);
     normalizeRange('controlsOpacity',35,100);
     settings.missionUnlocked = Number.isInteger(settings.missionUnlocked) ? T.MathUtils.clamp(settings.missionUnlocked,1,50) : 1;
@@ -184,7 +187,7 @@ export function buildOptions(pause, trafficChanged, garageActions) {
     controls.type = 'button';
     controls.addEventListener('click', () => layoutEditor.open());
     content.append(controls);
-    range('Traffic vehicles','traffic',0,24,'',trafficChanged);
+    range('Traffic vehicles','traffic',0,40,'',trafficChanged);
     range('Steering sensitivity','steeringSensitivity',65,150,'%',null,5);
     select('Weather','weather',['Clear Day','Dynamic','Clear Night','Light rain','Heavy rain','Rainy Night','Thunderstorm']);
     select('Wipers','wipers',['Auto','Fast','Off']);

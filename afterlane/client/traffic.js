@@ -776,7 +776,7 @@ const indicatorLamp = new T.MeshBasicMaterial({color:0xffa22c,toneMapped:false})
 const random = (lo, hi) => lo + Math.random() * (hi-lo);
 
 export function buildTraffic(scene, prepareShader=null) {
-  const fleet = Array.from({length:Math.max(24,trafficSpecs.length)}, (_,i) => {
+  const fleet = Array.from({length:Math.max(40,trafficSpecs.length)}, (_,i) => {
     const spec = trafficSpecs[i % trafficSpecs.length];
     const model = trafficVehicle(scene,...spec,prepareShader,{ externalGlow: true, externalShade: true, externalWheels: true });
     model.body.visible = false;
@@ -811,17 +811,23 @@ export function buildTraffic(scene, prepareShader=null) {
   const headTint = new T.Color(0xffe4bc);
   const tmpTint = new T.Color();
   const posScratch = { x: 0, z: 0, heading: 0 };
+  const maxForward = isMobileDevice ? 260 : 320;
+  const recycleHorizon = maxForward + 28;
+  const respawnStart = isMobileDevice ? 155 : 185;
+  const respawnSpan = Math.max(40, maxForward - respawnStart - 6);
 
   function spawn(car, station, lane) {
     car.station = station;
+    car.previousStation = station;
     car.lane = lane;
     car.offset = lanes[lane];
+    car.previousOffset = car.offset;
     car.target = lane;
     car.signal = 0;
     car.signalAge = 0;
     car.pace = random(16,29) - (car.type === 'Heavy truck' || car.type === 'Bus' ? 4 : 0);
     car.speed = car.pace;
-    car.timer = random(4,17);
+    car.timer = random(3.5,11.5);
     car.passed = false;
     car.closest = Infinity;
     car.ghosted = false;
@@ -835,9 +841,9 @@ export function buildTraffic(scene, prepareShader=null) {
   function reset(distance) {
     const sideLanes = [0,1,3];
     for (const [i,car] of fleet.entries()) {
-      const station = distance - 22 + i*14;
-      const nearStart = station >= distance-24 && station <= distance+34;
-      const lane = nearStart ? sideLanes[i%sideLanes.length] : i%4;
+      const station = distance - 20 + i*7.2;
+      const nearStart = station >= distance-24 && station <= distance+42;
+      const lane = nearStart ? sideLanes[i%sideLanes.length] : (i*3+1)%4;
       spawn(car, station, lane);
     }
   }
@@ -848,10 +854,25 @@ export function buildTraffic(scene, prepareShader=null) {
   const playerDrivers = [{station:0,offset:0,speed:0}];
   const emptyDrivers = [];
   function stationOccupied(car,lane,station) {
+    const carLen = car.footprint?.length ?? car.length ?? 5;
     for (const other of active) {
-      if (other !== car && (other.lane===lane || other.target===lane) && Math.abs(other.station-station)<17) return true;
+      if (other === car) continue;
+      const minGap = (carLen + (other.footprint?.length ?? other.length ?? 5)) * 0.5 + 7.5;
+      if ((other.lane===lane || other.target===lane) && Math.abs(other.station-station) < minGap) return true;
     }
     return false;
+  }
+  function pickRespawnSlot(car, distance) {
+    const startOffset = random(0, respawnSpan);
+    const startLane = Math.floor(random(0, 4));
+    for (let step = 0; step < 12; step++) {
+      const station = distance + respawnStart + ((startOffset + step * 11) % respawnSpan);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const lane = (startLane + attempt) % 4;
+        if (!stationOccupied(car, lane, station)) return { station, lane };
+      }
+    }
+    return { station: distance + respawnStart + startOffset, lane: startLane };
   }
 
   function update(dt,distance,offset,count,canScore,playerSpeed,playerFootprint,playerYaw,previous,near,crash,quality='High',daylight=0) {
@@ -883,17 +904,15 @@ export function buildTraffic(scene, prepareShader=null) {
       }
     }
     for (const car of active) {
-      if (car.station < distance-38 || car.station > distance+475) {
-        const lane = Math.floor(random(0,4));
-        let station = distance + (isMobileDevice ? 225 : 285) + random(0, 24);
-        while (stationOccupied(car,lane,station)) station += 18;
-        spawn(car,station,lane);
+      if (car.station < distance-36 || car.station > distance+recycleHorizon) {
+        const slot = pickRespawnSlot(car, distance);
+        spawn(car, slot.station, slot.lane);
       }
       car.timer -= dt;
       let next = car.lane;
       if (car.timer <= 0) {
         next = T.MathUtils.clamp(car.lane + (Math.random() < .5 ? 1 : -1), 0, lanes.length-1);
-        car.timer = random(5,15);
+        car.timer = random(3.5,11.5);
       }
       signalLaneChange(car,dt,next,solidActive,drivers);
     }
@@ -933,7 +952,6 @@ export function buildTraffic(scene, prepareShader=null) {
     const roadOrigin = roadX(distance);
     let attachedThisFrame = false;
     let shadeCount = 0, glowCount = 0, wheelCount = 0;
-    const maxForward = isMobileDevice ? 260 : 320;
     const isSpriteTier = isMobileDevice && (quality === 'High' || quality === 'Ultra');
     const tailAlpha = (.52 + .44 * (1 - daylight)) * (isSpriteTier ? 1.15 : .88);
     const headAlpha = (1.0 - daylight * .62) * .78;

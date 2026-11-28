@@ -1226,7 +1226,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     const trafficContactPossible = Math.min(previousHeight,flight.height)<trafficClearance && now >= impactGraceUntil;
     currentCrashNow = now;
     currentHitWidth = model.footprint.width;
-    const trafficCap = rooms.active ? 0 : (isMobileDevice ? Math.min(settings.traffic, 10) : settings.traffic);
+    const trafficCap = rooms.active ? 0 : (isMobileDevice ? Math.min(settings.traffic, 22) : settings.traffic);
     traffic.update(playing ? dt : 0, distance, x, trafficCap, playing && trafficContactPossible, speed, model.footprint, yaw, previous, onTrafficNear, onTrafficCrash, quality, daylight);
     if (playing && !rooms.active && !activeMission && health < 100) {
       health = Math.min(100, health + dt * 5);

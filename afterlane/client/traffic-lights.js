@@ -1,6 +1,6 @@
 import * as T from 'three';
 
-const capacity = 56;
+const capacity = 80;
 const tailColor = new T.Color(0xff2438);
 const headColor = new T.Color(0xffe8c8);
 const headlightReflection = {value:1};
