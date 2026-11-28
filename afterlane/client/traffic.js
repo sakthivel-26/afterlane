@@ -33,6 +33,32 @@ const shadowMaterial = new T.ShaderMaterial({
   fragmentShader:'varying vec2 p;uniform float opacity;void main(){float a=pow(1.0-clamp(dot(p,p),0.0,1.0),1.35);gl_FragColor=vec4(0.0,0.0,0.0,opacity*a);}'
 });
 const badges = new Map();
+const decoratedTrafficTemplates = new Map();
+
+async function ensureDecoratedTemplate(asset, type, style, prepareShader = null) {
+  if (!asset) return null;
+  if (!decoratedTrafficTemplates.has(asset)) {
+    decoratedTrafficTemplates.set(asset, loadVehicleAsset({ asset, type, style }).then(template => {
+      if (!template) return null;
+      const decorated = template.clone(true);
+      applyTrafficHeadlightReflection(decorated);
+      decorated.traverse(part => {
+        if (part.isMesh) {
+          part.userData.sharedVehicleGeometry = true;
+          part.castShadow = !part.material?.transparent;
+          part.receiveShadow = !part.material?.transparent;
+        }
+      });
+      decorated.userData.footprint = template.userData.footprint;
+      return decorated;
+    }));
+  }
+  const decorated = await decoratedTrafficTemplates.get(asset);
+  if (decorated && prepareShader) {
+    try { await prepareShader(decorated); } catch {}
+  }
+  return decorated;
+}
 const bodyProfiles = {
   'Rear-engine coupe': [
     [-.50,.79,.61],[-.475,.91,.695],[-.445,.96,.754],[-.402,.991,.797],[-.348,1,.85],
@@ -723,17 +749,9 @@ export function trafficVehicle(parent,type,color,style,asset,prepareShader=null,
       near = useDetail;
       updateVisibility();
     }
-    if (pendingModel && canAttach) {
+    if (pendingModel && canAttach && near) {
       model = pendingModel.clone(true);
       pendingModel = null;
-      applyTrafficHeadlightReflection(model);
-      model.traverse(part => {
-        if (part.isMesh) {
-          part.userData.sharedVehicleGeometry = true;
-          part.castShadow = !part.material?.transparent;
-          part.receiveShadow = !part.material?.transparent;
-        }
-      });
       car.body.add(model);
       rollModel = wheelAnimator(model);
       updateVisibility();
@@ -741,12 +759,9 @@ export function trafficVehicle(parent,type,color,style,asset,prepareShader=null,
     }
     if (!near || requested || !asset) return false;
     requested = true;
-    loadVehicleAsset({ asset, type, style }).then(async template => {
-      if (!template || !car.body.parent) return;
-      if (prepareShader) {
-        try { await prepareShader(template); } catch {}
-      }
-      if (car.body.parent) pendingModel = template;
+    ensureDecoratedTemplate(asset, type, style, prepareShader).then(decorated => {
+      if (!decorated || !car.body.parent) return;
+      pendingModel = decorated;
     });
     return false;
   };
@@ -870,7 +885,7 @@ export function buildTraffic(scene, prepareShader=null) {
     for (const car of active) {
       if (car.station < distance-38 || car.station > distance+475) {
         const lane = Math.floor(random(0,4));
-        let station = distance+122+random(0,8);
+        let station = distance + (isMobileDevice ? 225 : 285) + random(0, 24);
         while (stationOccupied(car,lane,station)) station += 18;
         spawn(car,station,lane);
       }
@@ -1002,14 +1017,14 @@ export function buildTraffic(scene, prepareShader=null) {
       glowInstanced.instanceColor.needsUpdate = true;
     }
   }
-  async function preload(canWork = () => true) {
+  async function preload(canWork = () => true, isSlow = () => false) {
     const seen = new Set();
     for (const [type,,style,asset] of trafficSpecs) {
       if (!asset || seen.has(asset)) continue;
       seen.add(asset);
       while (!canWork()) await new Promise(resolve=>setTimeout(resolve,400));
-      await loadVehicleAsset({asset,type,style});
-      await new Promise(resolve=>setTimeout(resolve,120));
+      await ensureDecoratedTemplate(asset, type, style, prepareShader);
+      await new Promise(resolve=>setTimeout(resolve, isSlow() ? 220 : 80));
     }
   }
   return {update,reset,preload,blinkAndHide,getActive:() => solidActive,visitVisible(visit) {

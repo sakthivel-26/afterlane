@@ -204,15 +204,17 @@ function streetLampGeometries() {
 }
 
 const cableCache = new Map();
+const cableMaterial = surface(0x303943, .79, .12);
 
 function streetCables(station, heading, next, crossesRoad) {
   const nextHeading = next !== null ? roadYaw(next) : 0;
   const dx = next !== null ? roadX(next) - roadX(station) : 0;
   const dz = next !== null ? station - next : 0;
   const key = next !== null
-    ? `${Math.round(dx * 20)}|${Math.round(heading * 200)}|${Math.round(nextHeading * 200)}|${crossesRoad ? 1 : 0}`
+    ? `${Math.round(dx * 5)}|${Math.round(heading * 32)}|${Math.round(nextHeading * 32)}|${crossesRoad ? 1 : 0}`
     : `cross|${crossesRoad ? 1 : 0}`;
   let geometry = cableCache.get(key);
+  let disposeGeom = false;
   if (!geometry) {
     const parts = [];
     function saggingSpan(start, end, sag) {
@@ -237,10 +239,12 @@ function streetCables(station, heading, next, crossesRoad) {
     if (!parts.length) return null;
     geometry = mergeGeometries(parts);
     for (const part of parts) part.dispose();
-    if (cableCache.size < 256) cableCache.set(key, geometry);
+    if (cableCache.size < 384) cableCache.set(key, geometry);
+    else disposeGeom = true;
   }
-  const cables = new T.Mesh(geometry, surface(0x303943, .79, .12));
+  const cables = new T.Mesh(geometry, cableMaterial);
   cables.name = 'Streetlight cables';
+  if (disposeGeom) cables.userData.disposeGeom = true;
   return cables;
 }
 
@@ -329,7 +333,13 @@ function buildRoadMarkingGeometries() {
 
 export function buildRoad(scene, plants, junctionAsset) {
   const roadside = prepareRoadside(plants);
-  roadside.prewarm([['shops', true, 8], ['shops', false, 4], ['homes', true, 8], ['forest', false, 8]]);
+  const initialBlocks = roadside.prewarm([
+    ['shops', true, 8],
+    ['shops', false, 8],
+    ['homes', true, 8],
+    ['homes', false, 8],
+    ['forest', false, 8],
+  ]);
   roadTextures(asphalt, concrete, distantVerge);
   const pavementWear = pavementDetails();
 
@@ -434,6 +444,12 @@ export function buildRoad(scene, plants, junctionAsset) {
     }
     return inst;
   }
+  function registerBlock(entry) {
+    const meshes = entry?.group?.children;
+    if (!meshes) return;
+    for (let m = 0; m < meshes.length; m++) getBlockInst(entry.key + '|' + m, meshes[m]);
+  }
+  for (const entry of initialBlocks) registerBlock(entry);
 
   const activeLamps = [];
   const lightObjects = Array.from({ length: 2 }, () => {
@@ -577,6 +593,7 @@ export function buildRoad(scene, plants, junctionAsset) {
         const onBridge = kind === 'bridge';
         const desert = kind === 'desert', frozen = kind === 'ice';
         const finish = roadSurfaceAt(number, kind);
+        if (slot.cables?.userData.disposeGeom) slot.cables.geometry.dispose();
         slot.scenery.clear();
         slot.cables = null;
         slot.isBridge = onBridge;
@@ -798,12 +815,14 @@ export function buildRoad(scene, plants, junctionAsset) {
   update.setQuality = tier => {
     cropDensity = cropDensityTable[tier] ?? .75;
   };
-  update.prewarmRemaining = async (canWork = () => true) => {
+  update.prewarmRemaining = async (canWork = () => true, isSlow = () => false) => {
     const queue = [['village', true, 8], ['corn', false, 8], ['rice', false, 8], ['desert', false, 8], ['ice', false, 8]];
-    for (const entry of queue) {
-      while (!canWork()) await new Promise(resolve => setTimeout(resolve, 400));
-      roadside.prewarm([entry]);
-      await new Promise(resolve => setTimeout(resolve, 80));
+    for (const [kind, lit, variants] of queue) {
+      for (let variant = 0; variant < variants; variant++) {
+        while (!canWork()) await new Promise(resolve => setTimeout(resolve, 400));
+        registerBlock(roadside.warmOne(kind, lit, variant));
+        await new Promise(resolve => setTimeout(resolve, isSlow() ? 180 : 30));
+      }
     }
   };
   return update;

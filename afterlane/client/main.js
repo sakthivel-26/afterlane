@@ -29,7 +29,9 @@ const viewport = document.querySelector('#viewport');
 const intro = document.querySelector('#intro');
 const start = document.querySelector('#start');
 const playMissions = document.querySelector('#play-missions');
+const openMultiplayerBtn = document.querySelector('#open-multiplayer');
 const openSettingsBtn = document.querySelector('#open-settings');
+const modeStatus = document.querySelector('#mode-status');
 const hudCamera = document.querySelector('#hud-camera');
 const hudCameraLabel = document.querySelector('#hud-camera-label');
 const view = document.querySelector('#view');
@@ -57,6 +59,36 @@ function initialVehicleIndex() {
   } catch { /* Use default starter car. */ }
   return 11; // Classic Mini
 }
+
+let swReady = false;
+function refreshModeStatus() {
+  if (!modeStatus) return;
+  const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+  if (!online) {
+    modeStatus.textContent = swReady
+      ? 'Offline mode · Missions & Free Play ready'
+      : 'Offline mode · Solo drive available';
+    return;
+  }
+  modeStatus.textContent = swReady
+    ? 'Offline ready (1st) · Online Multiplayer available'
+    : 'Solo works offline · Online Multiplayer ready';
+}
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').then(reg => {
+    swReady = Boolean(reg.active || reg.waiting || reg.installing);
+    refreshModeStatus();
+    return navigator.serviceWorker.ready;
+  }).then(() => {
+    swReady = true;
+    refreshModeStatus();
+  }).catch(() => {});
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', refreshModeStatus);
+  window.addEventListener('offline', refreshModeStatus);
+}
+refreshModeStatus();
 
 let renderer;
 try {
@@ -154,12 +186,29 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const audio = drivingAudio();
   const camera = new T.PerspectiveCamera(68, 1, .035, isMobileDevice ? 300 : 380);
   const compiledTemplates = new WeakSet();
+  const uploadedTextures = new WeakSet();
   const prepareTrafficShader = async template => {
     if (compiledTemplates.has(template)) return;
     compiledTemplates.add(template);
+    if (typeof renderer.initTexture === 'function') {
+      template.traverse(node => {
+        if (!node.isMesh) return;
+        const mats = Array.isArray(node.material) ? node.material : [node.material];
+        for (const mat of mats) {
+          if (!mat) continue;
+          for (const key of ['map', 'roughnessMap', 'metalnessMap', 'normalMap', 'emissiveMap']) {
+            const tex = mat[key];
+            if (tex && !uploadedTextures.has(tex)) {
+              uploadedTextures.add(tex);
+              try { renderer.initTexture(tex); } catch {}
+            }
+          }
+        }
+      });
+    }
     if (typeof renderer.compileAsync === 'function') {
       const probe = template.clone(true);
-      probe.position.set(0, -50, -30);
+      probe.position.set(0, -10, -24);
       scene.add(probe);
       try { await renderer.compileAsync(probe, camera, scene); }
       finally { scene.remove(probe); }
@@ -380,6 +429,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     missionMap.open();
   });
   openSettingsBtn?.addEventListener('click', () => options.openSettings());
+  openMultiplayerBtn?.addEventListener('click', () => document.querySelector('#multiplayer')?.click());
+  if (new URLSearchParams(location.search).get('room') && navigator.onLine !== false) {
+    setTimeout(() => document.querySelector('#multiplayer')?.click(), 60);
+  }
   missionMapBackBtn?.addEventListener('click', () => {
     if (missionResultActions) missionResultActions.hidden = true;
     missionMap.open(activeMission?.spec.id);
@@ -941,13 +994,13 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     ? { Low: 0, Medium: 0, High: 768, Ultra: 1024 }
     : { Low: 0, Medium: 512, High: 1024, Ultra: 2048 };
   const MIRROR_INTERVALS = isMobileDevice
-    ? { Low: 4, Medium: 3, High: 3, Ultra: 2 }
-    : { Low: 4, Medium: 2, High: 1, Ultra: 1 };
+    ? { Low: 6, Medium: 4, High: 3, Ultra: 2 }
+    : { Low: 6, Medium: 4, High: 2, Ultra: 2 };
   const STEP_DOWN_TIER = { Ultra: 'High', High: 'Medium', Medium: 'Low' };
   const WEATHER_WET = { Clear: 0, 'Light rain': .42, 'Heavy rain': .78, Thunderstorm: 1, Snow: 0 };
   const BEAM_INTENSITY = [0, 740, 1520];
   let currentDpr = 1, maxTierDpr = isMobileDevice ? 1.25 : 2.35, activeShadowSize = 0;
-  let lastRenderAt = 0, emaFrameMs = 16.67, emaWorkMs = 10, dprCooldownUntil = 0, fastStableSince = 0;
+  let lastRenderAt = 0, emaFrameMs = 16.67, emaWorkMs = 10, autoQualityStepDown = false;
   let thermalHighSince = 0, thermalCooldownUntil = 0;
 
   // Pre-allocated animation loop structs and callbacks to keep stepScene zero-GC.
@@ -1019,14 +1072,6 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     crash();
   };
 
-  function applyDpr(nextDpr) {
-    if (dprOverride !== null) return;
-    const clamped = Math.round(T.MathUtils.clamp(nextDpr, 1.0, maxTierDpr) * 100) / 100;
-    if (Math.abs(clamped - currentDpr) < .01) return;
-    currentDpr = clamped;
-    renderer.setPixelRatio(currentDpr);
-    resize();
-  }
 
   let frame = 0, mirrorIndex = 0, quality = '', neighborhoodLight = .88;
   const debugHud = createDebugOverlay({
@@ -1040,7 +1085,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   });
   const previous = {distance:0,x:0,speed:0};
   const stepScene = now => {
-    if (lastRenderAt && now - lastRenderAt < 13.8) return;
+    if (lastRenderAt && now - lastRenderAt < 6.5) return;
     const workStart = performance.now();
     const frameMs = lastRenderAt ? Math.max(1, now - lastRenderAt) : 16.67;
     lastRenderAt = now;
@@ -1053,11 +1098,12 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     requestModel(selected);
     const size = playerSizes[selected];
     if (quality !== settings.quality) {
+      const firstSetup = !quality;
       quality = settings.quality;
       const tierCap = TIER_MAX_DPR[quality] || (isMobileDevice ? 1.5 : 2.35);
       maxTierDpr = dprOverride !== null ? dprOverride : Math.max(1.0, Math.min(devicePixelRatio || 1, tierCap));
-      currentDpr = maxTierDpr;
-      renderer.setPixelRatio(currentDpr);
+      const nextDpr = autoQualityStepDown ? Math.min(currentDpr, maxTierDpr) : maxTierDpr;
+      autoQualityStepDown = false;
       updateRoad.setQuality?.(quality);
       const nextShadowSize = SHADOW_SIZES[quality] ?? 0;
       if (nextShadowSize !== activeShadowSize) {
@@ -1071,12 +1117,14 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
         }
       }
       if (isMobileDevice || (quality !== 'High' && quality !== 'Ultra')) effects.dispose?.();
-      resize();
+      if (firstSetup || Math.abs(nextDpr - currentDpr) >= .01) {
+        currentDpr = nextDpr;
+        renderer.setPixelRatio(currentDpr);
+        resize();
+      }
       emaFrameMs = 16.67;
       emaWorkMs = 10;
-      fastStableSince = 0;
       thermalHighSince = 0;
-      dprCooldownUntil = now + 1500;
     }
     const progress = rooms.active ? rooms.route : routeProgress;
     const district = districtAt(distance,progress);
@@ -1367,29 +1415,12 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     emaFrameMs = emaFrameMs * .9 + Math.min(frameMs, 100) * .1;
     emaWorkMs = emaWorkMs * .9 + Math.min(workMs, 100) * .1;
     if (playing && now > 1500) {
-      if (dprOverride === null && maxTierDpr > 1.0) {
-        if (emaFrameMs > 20.5 || emaWorkMs > 20.0) {
-          fastStableSince = 0;
-          if (now >= dprCooldownUntil && currentDpr > 1.0) {
-            applyDpr(currentDpr - .1);
-            dprCooldownUntil = now + 2200;
-          }
-        } else if (emaFrameMs < 18.0 && emaWorkMs < 13.8) {
-          if (!fastStableSince) fastStableSince = now;
-          if (now - fastStableSince >= 2000 && now >= dprCooldownUntil && currentDpr < maxTierDpr) {
-            applyDpr(currentDpr + .05);
-            dprCooldownUntil = now + 4000;
-            fastStableSince = 0;
-          }
-        } else {
-          fastStableSince = 0;
-        }
-      }
-      // Thermal safety: sustained >22ms avg frame time for 10s steps down one quality tier.
-      if (now >= thermalCooldownUntil && emaFrameMs > 22.0 && STEP_DOWN_TIER[quality]) {
+      // Thermal safety: sustained >26ms avg frame time for 12s steps down one quality tier without mid-drive DPR thrashing.
+      if (now >= thermalCooldownUntil && emaFrameMs > 26.0 && STEP_DOWN_TIER[quality]) {
         if (!thermalHighSince) thermalHighSince = now;
-        if (now - thermalHighSince >= 10000) {
+        if (now - thermalHighSince >= 12000) {
           const nextTier = STEP_DOWN_TIER[quality];
+          autoQualityStepDown = true;
           settings.quality = nextTier;
           options.save?.();
           showToast(`Performance mode · ${nextTier}`, 3200);
@@ -1450,9 +1481,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     };
   };
   setTimeout(()=>{
-    const idle = () => !playing && !garagePanel.open && !options.editingControls;
-    updateRoad.prewarmRemaining?.(idle);
-    traffic.preload(idle);
+    const canPrewarm = () => !garagePanel.open && !options.editingControls && (!playing || emaFrameMs < 38);
+    const slowPrewarm = () => playing;
+    updateRoad.prewarmRemaining?.(canPrewarm, slowPrewarm)?.catch(() => {});
+    traffic.preload(canPrewarm, slowPrewarm).catch(() => {});
   },400);
   renderer.setAnimationLoop(stepScene);
 }

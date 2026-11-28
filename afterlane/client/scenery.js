@@ -569,15 +569,22 @@ export function prepareRoadside(plants) {
     return model;
   }
 
-  function prewarm(entries) {
-    for (const kind of Object.keys(streetLabels)) sign(kind);
-    for (const [kind, lit, variants] of entries) {
-      for (let variant = 0; variant < variants; variant++) {
-        const key = kind + lit + variant;
-        if (!blocks.has(key)) blocks.set(key, makeBlock(kind, lit, variant, plants));
-      }
-    }
+  function warmOne(kind, lit, variant) {
+    for (const labelKind of Object.keys(streetLabels)) sign(labelKind);
+    const key = kind + lit + variant;
+    if (!blocks.has(key)) blocks.set(key, makeBlock(kind, lit, variant, plants));
+    return { key, group: blocks.get(key) };
   }
 
-  return { block, getBlockEntry, sign, landmark, prewarm };
+  function prewarm(entries) {
+    const warmed = [];
+    for (const [kind, lit, variants] of entries) {
+      for (let variant = 0; variant < variants; variant++) {
+        warmed.push(warmOne(kind, lit, variant));
+      }
+    }
+    return warmed;
+  }
+
+  return { block, getBlockEntry, sign, landmark, warmOne, prewarm };
 }

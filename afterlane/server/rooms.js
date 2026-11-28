@@ -101,10 +101,10 @@ export function attachRooms(server,modelFootprints) {
       if (now < room.started || now < p.respawn || now-p.last < 32) return;
       const {distance,x,speed,steering} = state;
       if (![distance,x,speed,steering].every(Number.isFinite)) return;
-      const dt = Math.min(.45,(now-p.last)/1000);
+      const dt = Math.min(2.0,(now-p.last)/1000);
       const max = (vehicles[p.vehicle].manualSpeed ?? vehicles[p.vehicle].speed)/3.6;
-      if (Math.abs(speed)>max+.6 || Math.abs(distance-p.distance)>max*dt+2.5 ||
-        Math.abs(x-p.x)>12*dt+.75 || Math.abs(x)>7.3 || distance < -25) {
+      if (Math.abs(speed)>max+.6 || Math.abs(distance-p.distance)>max*dt+4.0 ||
+        Math.abs(x-p.x)>12*dt+1.2 || Math.abs(x)>7.3 || distance < -25) {
         socket.emit('correct-drive',{distance:p.distance,x:p.x,speed:p.speed});
         return;
       }

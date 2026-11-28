@@ -22,24 +22,24 @@ if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
   void navigator.storage.persist().catch(() => {});
 }
 
+let profileDbPromise = null;
 function openProfileDb() {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') { reject(new Error('No IndexedDB')); return; }
+  if (typeof indexedDB === 'undefined') return Promise.reject(new Error('No IndexedDB'));
+  profileDbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(idbName, 1);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(idbStore)) req.result.createObjectStore(idbStore);
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => { profileDbPromise = null; reject(req.error); };
   });
+  return profileDbPromise;
 }
 
 function idbPut(profile) {
   void openProfileDb().then(db => {
     const tx = db.transaction(idbStore, 'readwrite');
     tx.objectStore(idbStore).put(profile, key);
-    tx.oncomplete = () => db.close();
-    tx.onerror = () => db.close();
   }).catch(() => {});
 }
 
@@ -47,8 +47,8 @@ function idbGet() {
   return openProfileDb().then(db => new Promise(resolve => {
     const tx = db.transaction(idbStore, 'readonly');
     const req = tx.objectStore(idbStore).get(key);
-    req.onsuccess = () => { db.close(); resolve(req.result && typeof req.result === 'object' ? req.result : null); };
-    req.onerror = () => { db.close(); resolve(null); };
+    req.onsuccess = () => resolve(req.result && typeof req.result === 'object' ? req.result : null);
+    req.onerror = () => resolve(null);
   })).catch(() => null);
 }
 
