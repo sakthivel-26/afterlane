@@ -12,3 +12,5 @@ node_modules/
 android/.gradle/
 android/local.properties
 android/app/build/
+dist/
+.vercel/

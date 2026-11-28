@@ -6,125 +6,129 @@ import { trafficSpecs, vehicles } from './vehicle-specs.js';
 import { newRouteProgress } from './route.js';
 
 const waitingRoute = newRouteProgress();
+const SERVER_STORAGE_KEY = 'afterlane-socket-url';
+const REGION_STORAGE_KEY = 'afterlane-region';
+const REGIONS = ['India', 'Asia', 'Middle East', 'Europe', 'North America', 'Nearby / LAN', 'Global'];
+
+function safeStorageGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function safeStorageSet(key, value) {
+  try {
+    if (value == null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch { /* Ignore storage quota/private mode errors. */ }
+}
+
+function detectDefaultRegion() {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    const lang = (typeof navigator !== 'undefined' ? navigator.language : '') || '';
+    if (tz === 'Asia/Kolkata' || tz === 'Asia/Calcutta' || /-IN$/i.test(lang)) return 'India';
+    if (/^Asia\/(Dubai|Riyadh|Qatar|Kuwait|Bahrain|Muscat|Baghdad|Beirut|Jerusalem)/.test(tz)) return 'Middle East';
+    if (/^(Asia|Australia|Pacific)\//.test(tz)) return 'Asia';
+    if (tz.startsWith('Europe/')) return 'Europe';
+    if (tz.startsWith('America/')) return 'North America';
+  } catch { /* Fallback below. */ }
+  return 'Global';
+}
+
+function isLocalHostname(host) {
+  return /^(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[0-1])\.\d+\.\d+|[^.]+\.local)(:\d+)?$/i.test(host);
+}
+
+export function normalizeSocketUrl(input) {
+  const trimmed = String(input ?? '').trim();
+  if (!trimmed) return '';
+  let normalized = trimmed.replace(/^wss:\/\//i, 'https://').replace(/^ws:\/\//i, 'http://');
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(normalized)) {
+    if (!/^https?:\/\//i.test(normalized)) return null;
+  } else {
+    const scheme = isLocalHostname(normalized.split('/')[0]) ? 'http://' : 'https://';
+    normalized = scheme + normalized;
+  }
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
 
 export function connectRooms(scene, settings, hooks) {
-  const socket = typeof window.io === 'function' ? window.io({autoConnect:false}) : null;
   const panel = document.querySelector('#panel');
   const content = document.querySelector('#panel-content');
   const title = document.querySelector('#panel-title');
   const hud = document.querySelector('#room-score');
   const remote = new Map();
   const npcs = new Map();
-  const initialRoomCode = typeof location !== 'undefined'
-    ? (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase().slice(0, 6)
-    : '';
+  const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new URLSearchParams();
+  const initialRoomCode = (params.get('room') || '').trim().toUpperCase().slice(0, 6);
+  const queryServer = params.has('server') ? normalizeSocketUrl(params.get('server')) : null;
+  const queryRegion = (params.get('region') || '').trim().slice(0, 32);
+
   let state = null, roomCode = '', clockOffset = 0, begun = false, finished = false, lastSent = -Infinity;
   let respawnUntil = 0, selectedVehicle = 0;
-  const make = (tag,text,properties) => Object.assign(document.createElement(tag),{textContent:text},properties);
-  const button = (label,action) => {
-    const element = make('button',label,{type:'button'});
-    element.addEventListener('click',action);
+  let configPromise = null;
+  let config = { defaultServer: '', servers: [] };
+  let activeServer = queryServer ?? safeStorageGet(SERVER_STORAGE_KEY) ?? '';
+  let selectedRegion = (queryRegion && REGIONS.includes(queryRegion) ? queryRegion : null) || safeStorageGet(REGION_STORAGE_KEY) || detectDefaultRegion();
+  let roomMaxPlayers = 4, roomRegion = selectedRegion, roomPublic = false;
+  let socket = null;
+  let socketTargetUrl = null;
+
+  if (queryServer !== null) safeStorageSet(SERVER_STORAGE_KEY, queryServer);
+
+  const make = (tag, text, properties) => Object.assign(document.createElement(tag), { textContent: text }, properties);
+  const button = (label, action) => {
+    const element = make('button', label, { type: 'button' });
+    element.addEventListener('click', action);
     return element;
   };
+  const labelRow = (text, input) => {
+    const row = make('label', text, { className: 'setting' });
+    row.append(input);
+    return row;
+  };
+  const serverLabel = url => {
+    if (!url) return typeof location !== 'undefined' ? location.host : 'same-host';
+    try { return new URL(url).host; } catch { return url; }
+  };
+  const isMixedContent = url => Boolean(
+    url && typeof location !== 'undefined' && location.protocol === 'https:' && /^http:\/\//i.test(url) && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(url),
+  );
+
   const clear = () => {
     state = null;
     roomCode = '';
     begun = finished = false;
     respawnUntil = 0;
-    for (const vehicle of [...remote.values(),...npcs.values()]) remove(vehicle);
+    for (const vehicle of [...remote.values(), ...npcs.values()]) remove(vehicle);
     remote.clear();
     npcs.clear();
     hud.hidden = true;
   };
-  function joinScreen() {
-    title.textContent = 'Multiplayer';
-    if (!socket) {
-      content.replaceChildren(make('p', 'Offline mode is active. Connect to Wi-Fi or the internet and reload to use Online Multiplayer.', { className: 'wallet' }));
-      return;
-    }
-    const name = make('input','',{placeholder:'Driver name',maxLength:20});
-    const code = make('input','',{placeholder:'Room code',maxLength:6,value:initialRoomCode});
-    const color = make('input','',{type:'color',value:vehicles[settings.selected].color});
-    const mode = make('select','');
-    mode.append(make('option','Distance Race · 5 km',{value:'distance'}),make('option','Score Attack · 3 minutes',{value:'score'}));
-    const serverNote = make('p', `Server: ${location.host} · Players must open this same address`, { className: 'wallet' });
-    serverNote.style.fontSize = '12.5px';
-    serverNote.style.color = '#9eb0b9';
-    serverNote.style.margin = '8px 0 0';
-    const status = make('p','',{className:'wallet'});
-    function join(requestedCode) {
-      if (navigator.onLine === false) {
-        status.textContent = 'You are offline. Free Play and Missions work offline; connect to Wi-Fi or internet for Multiplayer.';
-        return;
-      }
-      selectedVehicle = settings.selected;
-      status.textContent = socket.connected ? 'Connecting…' : `Connecting to ${location.host}…`;
-      const waitMs = socket.connected ? 6000 : 12000;
-      if (!socket.connected) socket.connect();
-      socket.timeout(waitMs).emit('join-room',{name:name.value,code:requestedCode,mode:mode.value,color:color.value,vehicle:settings.selected},(error,result) => {
-        if (error || result?.error) {
-          status.textContent = result?.error
-            ? `${result.error} Make sure both players use ${location.host}.`
-            : `Could not reach ${location.host}. Check connection and try again.`;
-          return;
-        }
-        roomCode = result.code;
-        roomScreen();
-      });
-    }
-    const label = (text,input) => {
-      const row = make('label',text,{className:'setting'});
-      row.append(input);
-      return row;
-    };
-    const actions = make('div','',{className:'room-actions'});
-    actions.append(button('Create room',()=>join('')),button('Join room',()=> {
-      if (code.value.trim()) join(code.value);
-      else status.textContent = 'Enter a room code.';
-    }));
-    content.replaceChildren(label('Driver name',name),label('Paint',color),label('New room mode',mode),label('Join code',code),actions,serverNote,status);
-  }
-  function roomScreen() {
-    title.textContent = 'Room '+roomCode;
-    const actions = make('div','',{className:'room-actions'});
-    if (state?.host === socket?.id && !state.started) actions.append(button('Start race',()=>socket?.emit('start-room')));
-    const copyBtn = button('Copy invite link', () => {
-      const invite = `${location.origin}/?room=${roomCode}`;
-      navigator.clipboard?.writeText(invite).then(() => {
-        copyBtn.textContent = 'Invite link copied!';
-        setTimeout(() => { copyBtn.textContent = 'Copy invite link'; }, 1800);
-      }).catch(() => {
-        copyBtn.textContent = invite;
-      });
-    });
-    actions.append(copyBtn);
-    actions.append(button('Leave room',() => {
-      socket?.emit('leave-room');
-      clear();
-      hooks.leave();
-      joinScreen();
-    }));
-    const hostHint = make('p', `Share code ${roomCode} on ${location.host}`, { className: 'wallet' });
-    content.replaceChildren(make('p',state?.mode || 'Connecting…'),actions,hostHint);
-  }
-  document.querySelector('#multiplayer').addEventListener('click',()=>{
-    panel.dataset.section = 'multiplayer';
-    hooks.pause();
-    if (roomCode) roomScreen(); else joinScreen();
-    panel.showModal();
-  });
-  if (socket) {
-    socket.on('room-state', snapshot => {
+
+  function bindSocketEvents(sock) {
+    sock.on('room-state', snapshot => {
       if (snapshot.code !== roomCode) return;
       const previousHost = state?.host;
+      const previousCount = state?.players?.length ?? 0;
       state = snapshot;
-      clockOffset = Date.now()-state.now;
-      if (panel.open && title.textContent === 'Room '+roomCode && previousHost !== state.host) roomScreen();
-      const header = state.winner ? 'Winner · '+(state.players.find(p=>p.id===state.winner)?.name || 'Driver') :
-        !state.started ? 'Room '+roomCode+' · Waiting for host' : state.now < state.started ?
-          'Starting in '+Math.ceil((state.started-state.now)/1000) :
-          state.mode === 'Score Attack' ? Math.max(0,Math.ceil(180-state.elapsed))+' s remaining' : 'Distance Race · 5 km';
-      hud.replaceChildren(make('strong',header),...state.players.map(p=>make('div',p.name+' · '+Math.max(0,Math.floor(p.distance))+' m · '+p.score+' pts')));
+      clockOffset = Date.now() - state.now;
+      if (snapshot.maxPlayers) roomMaxPlayers = snapshot.maxPlayers;
+      if (snapshot.region) roomRegion = snapshot.region;
+      if (typeof snapshot.isPublic === 'boolean') roomPublic = snapshot.isPublic;
+      if (panel.open && title.textContent === 'Room ' + roomCode && (previousHost !== state.host || previousCount !== state.players.length)) {
+        roomScreen();
+      }
+      const countTag = `${state.players.length}/${state.maxPlayers || roomMaxPlayers}`;
+      const header = state.winner ? 'Winner · ' + (state.players.find(p => p.id === state.winner)?.name || 'Driver') :
+        !state.started ? `Room ${roomCode} (${countTag}) · Waiting for host` : state.now < state.started ?
+          'Starting in ' + Math.ceil((state.started - state.now) / 1000) :
+          state.mode === 'Score Attack' ? Math.max(0, Math.ceil(180 - state.elapsed)) + ' s remaining' : 'Distance Race · 5 km';
+      hud.replaceChildren(make('strong', header), ...state.players.map(p => make('div', p.name + ' · ' + Math.max(0, Math.floor(p.distance)) + ' m · ' + p.score + ' pts')));
       hud.hidden = false;
       if (!begun && state.started && state.now >= state.started) {
         begun = true;
@@ -136,52 +140,405 @@ export function connectRooms(scene, settings, hooks) {
         hooks.finish(header);
       }
     });
-    socket.on('correct-drive',hooks.correct);
-    socket.on('room-crash',position => {
+    sock.on('correct-drive', hooks.correct);
+    sock.on('room-crash', position => {
       respawnUntil = position.until;
       hooks.correct(position);
     });
-    socket.on('disconnect',() => {
+    sock.on('disconnect', () => {
       if (!roomCode) return;
       clear();
       hooks.leave();
     });
   }
+
+  function ensureSocket(targetUrl = activeServer) {
+    if (typeof window.io !== 'function') return null;
+    const cleanUrl = normalizeSocketUrl(targetUrl);
+    if (cleanUrl === null) return null;
+    if (socket && socketTargetUrl === cleanUrl) return socket;
+    if (socket) {
+      socket.removeAllListeners();
+      socket.disconnect();
+    }
+    socketTargetUrl = cleanUrl;
+    socket = cleanUrl ? window.io(cleanUrl, { autoConnect: false }) : window.io({ autoConnect: false });
+    bindSocketEvents(socket);
+    return socket;
+  }
+
+  async function ensureConfig() {
+    if (configPromise) return configPromise;
+    configPromise = fetch('/multiplayer-config.json', { cache: 'no-store' })
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!data || typeof data !== 'object') {
+          configPromise = null;
+          return;
+        }
+        const defaultServer = normalizeSocketUrl(data.defaultServer) ?? '';
+        const servers = Array.isArray(data.servers)
+          ? data.servers
+              .map(item => ({ id: String(item.id || ''), label: String(item.label || ''), url: normalizeSocketUrl(item.url) }))
+              .filter(item => item.url !== null)
+          : [];
+        config = { defaultServer, servers };
+        if (queryServer === null && safeStorageGet(SERVER_STORAGE_KEY) === null) {
+          activeServer = defaultServer;
+        }
+      })
+      .catch(() => {
+        configPromise = null;
+      });
+    return configPromise;
+  }
+
+  async function testServerHealth(targetUrl, statusEl) {
+    if (navigator.onLine === false) {
+      statusEl.textContent = 'You are offline. Connect to Wi-Fi or internet to test multiplayer.';
+      return;
+    }
+    if (isMixedContent(targetUrl)) {
+      statusEl.textContent = `Blocked by browser security: ${targetUrl} is http:// while this game runs on https://. Use an https:// socket server or open the http:// host directly for LAN.`;
+      return;
+    }
+    const base = targetUrl || (typeof location !== 'undefined' ? location.origin : '');
+    statusEl.textContent = `Checking ${serverLabel(targetUrl)} (free servers can take 20–40s to wake)…`;
+    const started = performance.now();
+    try {
+      const timeoutSignal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(15000)
+        : undefined;
+      const res = await fetch(`${base}/healthz`, { cache: 'no-store', signal: timeoutSignal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      statusEl.textContent = `Server ready: ${serverLabel(targetUrl)} · ${Math.round(performance.now() - started)} ms`;
+    } catch {
+      statusEl.textContent = `Could not reach ${serverLabel(targetUrl)}/healthz. Wait a moment if it is starting, or switch servers.`;
+    }
+  }
+
+  async function joinScreen() {
+    title.textContent = 'Multiplayer';
+    if (typeof window.io !== 'function') {
+      content.replaceChildren(make('p', 'Offline mode is active. Connect to Wi-Fi or the internet and reload to use Online Multiplayer.', { className: 'wallet' }));
+      return;
+    }
+    await ensureConfig();
+    if (roomCode) return roomScreen();
+
+    const name = make('input', '', { placeholder: 'Driver name', maxLength: 20 });
+    const code = make('input', '', { placeholder: 'Room code', maxLength: 6, value: initialRoomCode });
+    const color = make('input', '', { type: 'color', value: vehicles[settings.selected].color });
+    const mode = make('select', '');
+    mode.append(make('option', 'Distance Race · 5 km', { value: 'distance' }), make('option', 'Score Attack · 3 minutes', { value: 'score' }));
+
+    const regionSelect = make('select', '');
+    for (const r of REGIONS) regionSelect.append(make('option', r, { value: r }));
+    regionSelect.value = REGIONS.includes(selectedRegion) ? selectedRegion : 'Global';
+
+    const sizeSelect = make('select', '');
+    sizeSelect.append(
+      make('option', '4 drivers (Friends)', { value: '4' }),
+      make('option', '6 drivers', { value: '6' }),
+      make('option', '8 drivers (Max)', { value: '8' }),
+    );
+    sizeSelect.value = '4';
+
+    const serverSelect = make('select', '');
+    const customInput = make('input', '', { placeholder: 'https://your-socket-server.example.com', value: activeServer });
+    const presetUrls = config.servers.map(s => s.url);
+    for (const s of config.servers) {
+      serverSelect.append(make('option', `${s.label} (${serverLabel(s.url)})`, { value: s.url }));
+    }
+    serverSelect.append(make('option', 'Custom server URL…', { value: '__custom__' }));
+    const isPreset = presetUrls.includes(activeServer);
+    serverSelect.value = isPreset ? activeServer : '__custom__';
+
+    const allowSameOrigin = presetUrls.includes('');
+    const currentTargetServer = () => {
+      if (serverSelect.value !== '__custom__') return serverSelect.value;
+      const normalized = normalizeSocketUrl(customInput.value);
+      if (normalized === '' && !allowSameOrigin) return null;
+      return normalized;
+    };
+
+    const customWrap = make('div', '', { className: 'room-server-row' });
+    const testBtn = button('Check', () => {
+      const target = currentTargetServer();
+      if (target === null) {
+        status.textContent = 'Enter a valid http:// or https:// server URL.';
+        return;
+      }
+      activeServer = target;
+      safeStorageSet(SERVER_STORAGE_KEY, activeServer);
+      void testServerHealth(activeServer, status);
+    });
+    customWrap.append(customInput, testBtn);
+    const customRow = labelRow('Socket server URL', customWrap);
+    customRow.hidden = isPreset && serverSelect.value !== '__custom__';
+
+    const publicToggle = make('input', '', { type: 'checkbox', checked: false });
+    const publicLabel = make('label', '', { className: 'room-check' });
+    publicLabel.append(publicToggle, make('span', 'Show in region lobby (let nearby/country players see and join)'));
+
+    const status = make('p', '', { className: 'wallet' });
+    const serverNote = make('p', '', { className: 'room-meta' });
+    const lobbySection = make('div', '', { className: 'room-lobby' });
+    const lobbyList = make('div', '', {});
+
+    function updateServerNote() {
+      const target = currentTargetServer();
+      if (target === null) {
+        serverNote.textContent = 'Invalid Socket server URL.';
+        return;
+      }
+      if (isMixedContent(target)) {
+        serverNote.textContent = `Blocked http:// URL on https:// page. Use https:// for remote/tunnel hosts, or open ${target} directly on LAN.`;
+      } else {
+        serverNote.textContent = `Region: ${regionSelect.value} · Socket server: ${serverLabel(target)}`;
+      }
+    }
+
+    function applyServerChoice() {
+      const isCustom = serverSelect.value === '__custom__';
+      customRow.hidden = !isCustom;
+      (isCustom ? customWrap : quickCheckRow).append(testBtn);
+      const target = currentTargetServer();
+      if (target !== null) {
+        activeServer = target;
+        safeStorageSet(SERVER_STORAGE_KEY, activeServer);
+      }
+      updateServerNote();
+    }
+
+    serverSelect.addEventListener('change', () => {
+      if (serverSelect.value !== '__custom__') customInput.value = serverSelect.value;
+      applyServerChoice();
+    });
+    customInput.addEventListener('input', applyServerChoice);
+    regionSelect.addEventListener('change', () => {
+      selectedRegion = regionSelect.value;
+      safeStorageSet(REGION_STORAGE_KEY, selectedRegion);
+      updateServerNote();
+    });
+
+    function join(requestedCode) {
+      if (navigator.onLine === false) {
+        status.textContent = 'You are offline. Free Play and Missions work offline; connect to Wi-Fi or internet for Multiplayer.';
+        return;
+      }
+      const targetUrl = currentTargetServer();
+      if (targetUrl === null) {
+        status.textContent = 'Enter a valid Socket server URL (https://…).';
+        return;
+      }
+      if (isMixedContent(targetUrl)) {
+        status.textContent = 'Browsers block http:// servers from an https:// site. Use an https:// tunnel/Render host or open the LAN http:// address directly.';
+        return;
+      }
+      activeServer = targetUrl;
+      safeStorageSet(SERVER_STORAGE_KEY, activeServer);
+      const sock = ensureSocket(activeServer);
+      if (!sock) {
+        status.textContent = 'Multiplayer client is not available offline.';
+        return;
+      }
+
+      selectedVehicle = settings.selected;
+      selectedRegion = regionSelect.value;
+      safeStorageSet(REGION_STORAGE_KEY, selectedRegion);
+      const maxPlayers = Number(sizeSelect.value) || 4;
+      const hostDisp = serverLabel(activeServer);
+      status.textContent = sock.connected ? 'Joining room…' : `Connecting to ${hostDisp} (free hosts may take 20–40s to wake)…`;
+      const waitMs = sock.connected ? 8000 : 25000;
+      if (!sock.connected) sock.connect();
+      sock.timeout(waitMs).emit('join-room', {
+        name: name.value,
+        code: requestedCode,
+        mode: mode.value,
+        color: color.value,
+        vehicle: settings.selected,
+        maxPlayers,
+        region: selectedRegion,
+        isPublic: publicToggle.checked,
+      }, (error, result) => {
+        if (error || result?.error) {
+          status.textContent = result?.error
+            ? `${result.error} (${hostDisp})`
+            : `Could not reach ${hostDisp}. Check the server or click Check.`;
+          return;
+        }
+        roomCode = result.code;
+        roomMaxPlayers = result.maxPlayers || maxPlayers;
+        roomRegion = result.region || selectedRegion;
+        roomPublic = Boolean(result.isPublic);
+        roomScreen();
+      });
+    }
+
+    function refreshLobby() {
+      if (navigator.onLine === false) {
+        lobbyList.replaceChildren(make('p', 'Connect to internet to browse regional rooms.', { className: 'room-meta' }));
+        return;
+      }
+      const targetUrl = currentTargetServer();
+      if (targetUrl === null || isMixedContent(targetUrl)) {
+        lobbyList.replaceChildren(make('p', 'Select a valid reachable server first.', { className: 'room-meta' }));
+        return;
+      }
+      activeServer = targetUrl;
+      const sock = ensureSocket(activeServer);
+      if (!sock) return;
+      lobbyList.replaceChildren(make('p', `Checking public rooms in ${regionSelect.value}…`, { className: 'room-meta' }));
+      if (!sock.connected) sock.connect();
+      sock.timeout(12000).emit('list-rooms', { region: regionSelect.value }, (error, res) => {
+        if (error || !Array.isArray(res?.rooms)) {
+          lobbyList.replaceChildren(make('p', `Could not load rooms from ${serverLabel(activeServer)}.`, { className: 'room-meta' }));
+          return;
+        }
+        if (!res.rooms.length) {
+          lobbyList.replaceChildren(make('p', `No public rooms waiting in ${regionSelect.value} yet. Create one above!`, { className: 'room-meta' }));
+          return;
+        }
+        lobbyList.replaceChildren(...res.rooms.map(r => {
+          const item = make('div', '', { className: 'room-lobby-item' });
+          const info = make('div', '');
+          info.append(make('strong', `${r.code} · ${r.hostName}`), make('small', `${r.mode} · ${r.players}/${r.maxPlayers} drivers · ${r.region}`));
+          item.append(info, button('Join', () => join(r.code)));
+          return item;
+        }));
+      });
+    }
+
+    const actions = make('div', '', { className: 'room-actions' });
+    actions.append(
+      button('Create room', () => join('')),
+      button('Join room', () => {
+        if (code.value.trim()) join(code.value);
+        else status.textContent = 'Enter a room code.';
+      }),
+    );
+
+    const lobbyHead = make('div', '', { className: 'room-lobby-head' });
+    lobbyHead.append(make('strong', 'Open rooms in region'), button('Find rooms', refreshLobby));
+    lobbyList.append(make('p', 'Tap "Find rooms" to browse public rooms for your selected region.', { className: 'room-meta' }));
+    lobbySection.append(lobbyHead, lobbyList);
+
+    const quickCheckRow = make('div', '', { className: 'room-server-row' });
+    quickCheckRow.append(serverSelect);
+    if (isPreset) quickCheckRow.append(testBtn);
+
+    updateServerNote();
+    content.replaceChildren(
+      labelRow('Driver name', name),
+      labelRow('Paint', color),
+      labelRow('Region / Country', regionSelect),
+      labelRow('Socket server', quickCheckRow),
+      customRow,
+      labelRow('New room mode', mode),
+      labelRow('Room size', sizeSelect),
+      publicLabel,
+      labelRow('Join code', code),
+      actions,
+      serverNote,
+      status,
+      lobbySection,
+    );
+  }
+
+  function roomScreen() {
+    title.textContent = 'Room ' + roomCode;
+    const actions = make('div', '', { className: 'room-actions' });
+    if (state?.host === socket?.id && !state.started) actions.append(button('Start race', () => socket?.emit('start-room')));
+    const copyBtn = button('Copy invite link', () => {
+      const share = new URL(location.href);
+      share.search = '';
+      share.hash = '';
+      share.searchParams.set('room', roomCode);
+      if (activeServer && activeServer !== config.defaultServer) {
+        share.searchParams.set('server', activeServer);
+      }
+      if (roomRegion && roomRegion !== 'Global') {
+        share.searchParams.set('region', roomRegion);
+      }
+      const invite = share.toString();
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        navigator.clipboard.writeText(invite).then(() => {
+          copyBtn.textContent = 'Invite link copied!';
+          setTimeout(() => { copyBtn.textContent = 'Copy invite link'; }, 1800);
+        }).catch(() => {
+          copyBtn.textContent = invite;
+        });
+      } else {
+        copyBtn.textContent = invite;
+      }
+    });
+    actions.append(copyBtn);
+    actions.append(button('Leave room', () => {
+      socket?.emit('leave-room');
+      clear();
+      hooks.leave();
+      joinScreen();
+    }));
+
+    const driverCount = state?.players?.length ?? 1;
+    const visibilityLabel = roomPublic ? 'Public in region' : 'Private code / link';
+    const summary = make('p', `${state?.mode || 'Connecting…'} · ${roomRegion} · ${driverCount}/${roomMaxPlayers} drivers · ${visibilityLabel}`);
+    const roster = make('div', '', { className: 'room-lobby' });
+    if (state?.players?.length) {
+      roster.replaceChildren(
+        make('strong', 'Drivers in lobby', { className: 'room-lobby-head' }),
+        ...state.players.map((p, idx) => make('div', `${idx + 1}. ${p.name}${p.id === state.host ? ' (Host)' : ''}`, { className: 'room-meta' })),
+      );
+    }
+    const hostHint = make('p', `Share code ${roomCode} · Server: ${serverLabel(activeServer)}`, { className: 'wallet' });
+    content.replaceChildren(summary, actions, roster, hostHint);
+  }
+
+  document.querySelector('#multiplayer').addEventListener('click', () => {
+    panel.dataset.section = 'multiplayer';
+    hooks.pause();
+    if (roomCode) roomScreen(); else void joinScreen();
+    panel.showModal();
+  });
+
   function remove(car) {
     scene.remove(car.body);
     const geometries = new Set();
-    car.body.traverse(node=>{
+    car.body.traverse(node => {
       if (node.isMesh && !node.userData.sharedVehicleGeometry) geometries.add(node.geometry);
     });
     for (const geometry of geometries) geometry.dispose();
     car.body.userData.paint.dispose();
     car.body.userData.tailLight.dispose();
   }
+
   function sync(map, entries, distance, dt, create) {
-    const ids = new Set(entries.map(entry=>entry.id));
-    for (const [id,car] of map) if (!ids.has(id)) { remove(car); map.delete(id); }
+    const ids = new Set(entries.map(entry => entry.id));
+    for (const [id, car] of map) if (!ids.has(id)) { remove(car); map.delete(id); }
     for (const entry of entries) {
       const station = entry.station ?? entry.distance;
       const offset = entry.offset ?? entry.x;
-      if (!map.has(entry.id)) map.set(entry.id,{...create(entry),station,offset});
+      if (!map.has(entry.id)) map.set(entry.id, { ...create(entry), station, offset });
       const car = map.get(entry.id);
       const previousStation = car.station, previousOffset = car.offset;
-      car.station = T.MathUtils.damp(car.station,station,13,dt);
-      car.offset = T.MathUtils.damp(car.offset,offset,13,dt);
+      car.station = T.MathUtils.damp(car.station, station, 13, dt);
+      car.offset = T.MathUtils.damp(car.offset, offset, 13, dt);
       car.headlights = entry.headlights !== false;
-      const position = roadPosition(car.station,car.offset);
-      car.body.position.set(position.x-roadX(distance),0,position.z+distance);
-      const travel = car.station-previousStation;
-      const steer = entry.steering ?? T.MathUtils.clamp((car.offset-previousOffset)*3/Math.max(.05,Math.abs(travel)),-1,1);
-      car.body.rotation.y = position.heading+(entry.turn ?? playerTurn(steer,entry.speed));
-      car.updateModel?.(Math.abs(car.station-distance));
-      car.flashSignal?.(entry.signal,entry.signalAge ?? 0);
-      car.animateWheels(Math.abs(travel)<4 ? travel : 0,steer);
+      const position = roadPosition(car.station, car.offset);
+      car.body.position.set(position.x - roadX(distance), 0, position.z + distance);
+      const travel = car.station - previousStation;
+      const steer = entry.steering ?? T.MathUtils.clamp((car.offset - previousOffset) * 3 / Math.max(.05, Math.abs(travel)), -1, 1);
+      car.body.rotation.y = position.heading + (entry.turn ?? playerTurn(steer, entry.speed));
+      car.updateModel?.(Math.abs(car.station - distance));
+      car.flashSignal?.(entry.signal, entry.signalAge ?? 0);
+      car.animateWheels(Math.abs(travel) < 4 ? travel : 0, steer);
     }
   }
+
   return {
     get active() { return Boolean(roomCode); },
-    get canDrive() { return begun && !finished && Date.now()-clockOffset >= respawnUntil; },
+    get canDrive() { return begun && !finished && Date.now() - clockOffset >= respawnUntil; },
     leave() {
       if (!roomCode) return;
       socket?.emit('leave-room');
@@ -192,22 +549,22 @@ export function connectRooms(scene, settings, hooks) {
     get route() { return state?.route ?? waitingRoute; },
     get score() { return state?.players.find(player => player.id === socket?.id)?.score || 0; },
     get vehicle() { return selectedVehicle; },
-    send(now,drive) {
-      if (!socket || !this.canDrive || now-lastSent < 50) return;
+    send(now, drive) {
+      if (!socket || !this.canDrive || now - lastSent < 50) return;
       lastSent = now;
-      socket.volatile.emit('drive',drive);
+      socket.volatile.emit('drive', drive);
     },
-    render(distance,dt) {
+    render(distance, dt) {
       if (!state || !socket) return;
-      sync(remote,state.players.filter(p=>p.id!==socket.id),distance,dt,p=>{
+      sync(remote, state.players.filter(p => p.id !== socket.id), distance, dt, p => {
         const vehicle = vehicles[p.vehicle] ?? vehicles[0];
-        return vehicleBody(scene,vehicle.type,p.color,vehicle.style);
+        return vehicleBody(scene, vehicle.type, p.color, vehicle.style);
       });
-      sync(npcs,state.npcs,distance,dt,p=>trafficVehicle(scene,...trafficSpecs[p.type]));
+      sync(npcs, state.npcs, distance, dt, p => trafficVehicle(scene, ...trafficSpecs[p.type]));
     },
     visitVisible(visit) {
       for (const car of remote.values()) visit(car);
       for (const car of npcs.values()) visit(car);
-    }
+    },
   };
 }

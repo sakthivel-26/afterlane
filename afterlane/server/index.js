@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { posix, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { attachRooms } from './rooms.js';
 import { loadModelAssets } from './model-assets.js';
+import { buildMultiplayerConfig, buildOfflineManifest } from './site-manifest.js';
 
 const client = fileURLToPath(new URL('../client/', import.meta.url));
 const vendor = fileURLToPath(new URL('../node_modules/three/', import.meta.url));
@@ -13,70 +14,19 @@ const types = { html:'text/html', js:'text/javascript', css:'text/css', glb:'mod
 const compressible = new Set(['html','js','css','glb','json','webmanifest']);
 const {versions,footprints} = await loadModelAssets();
 const modelVersions = JSON.stringify(versions);
-
-async function collectThreeDeps(clientJsPaths) {
-  const visited = new Set();
-  const queue = [];
-  const enqueueThree = webPath => {
-    const clean = posix.normalize(webPath);
-    if (clean.startsWith('/three/') && !visited.has(clean)) {
-      visited.add(clean);
-      queue.push(clean);
-    }
-  };
-  const importRe = /\bfrom\s+['"]([^'"]+)['"]/g;
-  for (const rel of clientJsPaths) {
-    const code = await readFile(resolve(client, rel), 'utf8').catch(() => '');
-    for (const m of code.matchAll(importRe)) {
-      const spec = m[1];
-      if (spec === 'three') enqueueThree('/three/build/three.module.js');
-      else if (spec.startsWith('three/addons/')) enqueueThree('/three/examples/jsm/' + spec.slice('three/addons/'.length));
-    }
-  }
-  const vendorRoot = resolve(vendor);
-  while (queue.length) {
-    const webPath = queue.shift();
-    const diskPath = resolve(vendorRoot, '.' + webPath.slice(6));
-    if (!diskPath.startsWith(vendorRoot + sep)) continue;
-    const code = await readFile(diskPath, 'utf8').catch(() => '');
-    const baseDir = posix.dirname(webPath);
-    for (const m of code.matchAll(importRe)) {
-      const spec = m[1];
-      if (spec.startsWith('.')) enqueueThree(posix.join(baseDir, spec));
-    }
-  }
-  return [...visited];
-}
-
-async function buildOfflineManifest() {
-  const assets = new Set(['/', '/socket.io/socket.io.js']);
-  const clientFiles = await readdir(client, { withFileTypes: true }).catch(() => []);
-  const jsFiles = [];
-  for (const entry of clientFiles) {
-    if (!entry.isFile()) continue;
-    if (entry.name === 'sw.js' || entry.name === 'download.html' || entry.name.endsWith('.apk')) continue;
-    if (/\.(html|js|css|png|webmanifest)$/i.test(entry.name)) {
-      assets.add('/' + entry.name);
-      if (entry.name.endsWith('.js')) jsFiles.push(entry.name);
-    }
-  }
-  const threeDeps = await collectThreeDeps(jsFiles);
-  for (const dep of threeDeps) assets.add(dep);
-  const surfaces = await readdir(resolve(client, 'surfaces'), { withFileTypes: true }).catch(() => []);
-  for (const entry of surfaces) {
-    if (entry.isFile()) assets.add('/surfaces/' + entry.name);
-  }
-  return JSON.stringify([...assets]);
-}
-
-const offlineAssets = await buildOfflineManifest();
+const offlineAssets = JSON.stringify(await buildOfflineManifest(client, vendor));
+const multiplayerConfig = JSON.stringify(buildMultiplayerConfig(process.env, { isStatic: false }));
 
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://localhost');
     const path = decodeURIComponent(url.pathname);
     if (path === '/healthz') {
-      res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store'}).end('ok');
+      res.writeHead(200,{'Content-Type':'text/plain','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}).end('ok');
+      return;
+    }
+    if (path === '/multiplayer-config.json') {
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}).end(multiplayerConfig);
       return;
     }
     if (path === '/model-versions.json') {

@@ -13,15 +13,15 @@ const scoreDuration = 180;
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
 
 function createWorld(seed) {
-  return Array.from({length:120},(_,i) => {
+  return Array.from({length:220},(_,i) => {
     const id = i+1;
     const type = i%trafficSpecs.length;
     const {length} = trafficSizes[type];
     const pace = 14+((Math.imul(id,2654435761)^seed)>>>0)%140/10-(length>6 ? 4 : 0);
     const lane = (i+seed)%4;
-    const station = 38+i*53+seed%31;
+    const station = 38+i*28+seed%19;
     return {id,type,length,pace,speed:pace,lane,target:lane,station,previousStation:station,
-      offset:lanes[lane],previousOffset:lanes[lane],signal:0,signalAge:0,nextChange:7+(id+seed)%21};
+      offset:lanes[lane],previousOffset:lanes[lane],signal:0,signalAge:0,nextChange:5+(id+seed)%9};
   });
 }
 
@@ -31,7 +31,7 @@ function stepWorld(npcs,seconds,dt,drivers) {
     if (seconds>=npc.nextChange) {
       const direction = (npc.id + Math.floor(seconds))%2 ? 1 : -1;
       next = clamp(npc.lane+direction,0,lanes.length-1);
-      npc.nextChange = seconds+7+npc.id%12;
+      npc.nextChange = seconds+5+npc.id%9;
     }
     signalLaneChange(npc,dt,next,npcs,drivers);
   }
@@ -48,7 +48,13 @@ export function attachRooms(server,modelFootprints) {
     vehicleBody(new Group(),type,color,style).footprint;
   const playerFootprints = vehicles.map(spec=>spec && footprint(spec.asset,spec.type,spec.color,spec.style));
   const trafficFootprints = trafficSpecs.map(([type,color,style,asset])=>footprint(asset,type,color,style));
-  const io = new Server(server,{maxHttpBufferSize:8192});
+  const corsOrigin = process.env.CORS_ORIGIN
+    ? process.env.CORS_ORIGIN.split(',').map(s => s.trim()).filter(Boolean)
+    : '*';
+  const io = new Server(server,{
+    maxHttpBufferSize:8192,
+    cors:{origin:corsOrigin,methods:['GET','POST']},
+  });
   const rooms = new Map();
   io.on('connection',socket => {
     let room;
@@ -62,24 +68,49 @@ export function attachRooms(server,modelFootprints) {
     };
     socket.on('leave-room',leave);
     socket.on('disconnect',leave);
+    socket.on('list-rooms',(query,ack) => {
+      if (typeof ack !== 'function') return;
+      const requestedRegion = typeof query?.region === 'string' ? query.region.trim() : '';
+      const matchAll = !requestedRegion || requestedRegion === 'All' || requestedRegion === 'Global';
+      const openRooms = [];
+      for (const target of rooms.values()) {
+        if (target.started || !target.isPublic || target.players.size >= target.maxPlayers) continue;
+        if (!matchAll && target.region.toLowerCase() !== requestedRegion.toLowerCase()) continue;
+        const hostPlayer = target.players.get(target.host);
+        openRooms.push({
+          code: target.code,
+          hostName: hostPlayer?.name || 'Driver',
+          mode: modes[target.mode],
+          players: target.players.size,
+          maxPlayers: target.maxPlayers,
+          region: target.region,
+        });
+        if (openRooms.length >= 20) break;
+      }
+      ack({rooms:openRooms});
+    });
     socket.on('join-room',(request,ack) => {
       if (typeof ack !== 'function') return;
       if (!request || typeof request !== 'object' || Array.isArray(request) ||
-        [request.name,request.code,request.color].some(field=>field!=null && typeof field!=='string')) {
+        [request.name,request.code,request.color,request.region].some(field=>field!=null && typeof field!=='string')) {
         return ack({error:'Invalid room details.'});
       }
       const name = request.name?.trim().slice(0,20) || 'Driver';
       const requested = request.code?.trim().toUpperCase();
       const index = Number.isInteger(request.vehicle) && vehicles[request.vehicle] ? request.vehicle : 0;
+      const maxPlayers = Number.isInteger(request.maxPlayers) ? clamp(request.maxPlayers,2,8) : 8;
+      const region = request.region?.trim().slice(0,32) || 'Global';
+      const isPublic = Boolean(request.isPublic);
       let target;
       if (requested) {
         target = rooms.get(requested);
-        if (!target || target.started || target.players.size >= 8 || target === room) return ack({error:'Room is unavailable.'});
+        if (!target || target.started || target === room) return ack({error:'Room is unavailable.'});
+        if (target.players.size >= target.maxPlayers) return ack({error:`Room is full (${target.players.size}/${target.maxPlayers}).`});
       } else {
         let code;
         do { code = randomBytes(3).toString('hex').toUpperCase(); } while (rooms.has(code));
-        target = {code, mode:request.mode === 'score' ? 'score' : 'distance', host:socket.id,
-          players:new Map(),elapsed:0,route:newRouteProgress(),npcs:createWorld(randomBytes(4).readUInt32LE())};
+        target = {code, mode:request.mode === 'score' ? 'score' : 'distance', maxPlayers, region, isPublic,
+          host:socket.id, players:new Map(),elapsed:0,route:newRouteProgress(),npcs:createWorld(randomBytes(4).readUInt32LE())};
         rooms.set(code,target);
       }
       leave();
@@ -87,7 +118,7 @@ export function attachRooms(server,modelFootprints) {
       const color = /^#[0-9a-f]{6}$/i.test(request.color ?? '') ? request.color : '#628e99';
       room.players.set(socket.id,{name,vehicle:index,color,distance:0,x:1.84,speed:0,steering:0,headlights:true,signal:0,score:0,furthest:0,passed:new Set(),near:new Set(),last:Date.now(),respawn:0});
       socket.join(room.code);
-      ack({code:room.code});
+      ack({code:room.code,maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic});
     });
     socket.on('start-room',() => {
       if (!room || room.started || room.host !== socket.id) return;
@@ -171,7 +202,9 @@ export function attachRooms(server,modelFootprints) {
       const players = ranked.map(([id,{name,vehicle,color,distance,x,speed,steering,headlights,signal,score}]) =>
         ({id,name,vehicle,color,distance,x,speed,steering,headlights,signal,score}));
       for (const [id,p] of room.players) {
-        io.to(id).volatile.emit('room-state',{code:room.code,host:room.host,mode:modes[room.mode],started:room.started || 0,now,elapsed,
+        io.to(id).volatile.emit('room-state',{code:room.code,host:room.host,mode:modes[room.mode],
+          maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic,
+          started:room.started || 0,now,elapsed,
           winner:room.winner,route:room.route,players,
           npcs:room.npcs.filter(npc => Math.abs(npc.station-p.distance)<450)
             .map(npc=>({id:npc.id,station:npc.station,offset:npc.offset,type:npc.type,speed:npc.speed,

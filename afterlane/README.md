@@ -13,11 +13,13 @@ npm start
 
 Open [http://localhost:3000](http://localhost:3000) in a WebGL 2 browser. Set the PORT environment variable to change the port. Keep the Node process running during play.
 
-### Deploy and play on a phone
+### Deploy to Vercel + Optional Multiplayer Socket Backend
 
-Create a [Render Web Service](https://render.com/docs/web-services) connected to this repository. Select the Node runtime and the `main` branch. Use `npm ci` as the build command and `npm start` as the start command. The server uses Render's `PORT` and accepts [WebSocket connections](https://render.com/docs/websocket) for multiplayer.
+1. **Frontend, Offline PWA, and `/download` on Vercel:** Import this repository on Vercel with **Root Directory** set to `afterlane`. Vercel runs `npm run build` (`scripts/build-vercel.js`) and serves `dist/` globally from CDN — including `/download`, `sw.js`, `/offline-assets.json`, `/model-versions.json`, `Afterlane.apk`, Three.js, and bundled vehicle GLBs.
+2. **Configurable Multiplayer Server (`MULTIPLAYER_URL`):** Set the `MULTIPLAYER_URL` environment variable in Vercel to your external Node/Socket.IO host URL (for example `https://afterlane.onrender.com`). Optionally set `MULTIPLAYER_SERVERS_JSON` (`[{"id":"in","label":"India","url":"https://..."}]`) for regional presets. Players can also pick a region, choose 4–8 drivers (4-player friend preset by default), browse public regional rooms, or paste any custom Socket server URL inside **Multiplayer**.
+3. **Multiplayer Socket.IO Backend (Render or any Node host):** Deploy `afterlane` as a Web Service (`npm ci`, `npm start`) with WebSocket support in your preferred region. Cross-origin connections from Vercel are allowed via `CORS_ORIGIN` (defaults to `*`). Keep-alive pings (`npm run keep-alive`) can keep a free Render Socket.IO backend warm.
 
-Open the deployed HTTPS address on your phone and rotate to landscape. In iPhone Safari use **Share → Add to Home Screen → Open as Web App**. In Android Chrome use **More → Install and create shortcut** when available, or **Add to Home screen**. Solo saves and model cache are stored in the browser for that game address.
+Open the deployed Vercel HTTPS address on your phone and rotate to landscape. You can install the APK via `/download`, or install the offline Web App via **Share → Add to Home Screen** (iOS Safari) / **Install app** (Android Chrome). Solo saves and model cache are stored locally in the browser for offline-first play.
 
 ## Solo play
 

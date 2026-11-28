@@ -1,12 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { io as createSocketClient } from 'socket.io-client';
 import * as T from 'three';
 
 import { prepareVehicleModel } from '../client/car.js';
 import { hasAsset, loadCachedModel } from '../client/model-cache.js';
+import { buildTraffic } from '../client/traffic.js';
+import { normalizeSocketUrl } from '../client/rooms.js';
+import { buildVercelOutput } from '../scripts/build-vercel.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -222,6 +228,155 @@ test('server serves offline-assets manifest with Three dependencies, download pa
     assert.equal(swRes.status, 200);
     assert.equal(swRes.headers.get('cache-control'), 'no-cache');
   } finally {
+    proc.kill();
+    await new Promise(r => proc.once('exit', r));
+  }
+});
+
+test('buildTraffic supports up to 40 active non-overlapping vehicles inside visible range', () => {
+  const scene = new T.Scene();
+  const traffic = buildTraffic(scene);
+  const playerFp = {
+    points: [[-0.9, -2.2], [0.9, -2.2], [0.9, 2.2], [-0.9, 2.2]],
+    radius: 2.5,
+  };
+  traffic.reset(100);
+  traffic.update(0.05, 100, 1.84, 40, false, 20, playerFp, 0, { distance: 99, x: 1.84 }, () => {}, () => {}, 'Low', 1);
+
+  const active = traffic.getActive();
+  assert.equal(active.length, 40);
+  for (const car of active) {
+    assert.ok(car.station >= 64 && car.station <= 448, `station ${car.station} out of dense highway window`);
+    if (car.station >= 76 && car.station <= 142) {
+      assert.notEqual(car.lane, 2, 'reset must keep starter lane clear near player');
+    }
+  }
+
+  // Advance player distance to trigger respawns and verify every vehicle stays inside the visible recycle window.
+  for (let step = 1; step <= 20; step++) {
+    const d = 100 + step * 15;
+    traffic.update(0.1, d, 1.84, 40, false, 45, playerFp, 0, { distance: d - 4.5, x: 1.84 }, () => {}, () => {}, 'Low', 1);
+  }
+  for (const car of traffic.getActive()) {
+    assert.ok(car.station >= 364 && car.station <= 748, `recycled station ${car.station} escaped highway window at distance 400`);
+  }
+});
+
+test('normalizeSocketUrl handles empty values, protocols, domains, and local LAN addresses', () => {
+  assert.equal(normalizeSocketUrl(''), '');
+  assert.equal(normalizeSocketUrl('wss://afterlane.onrender.com/'), 'https://afterlane.onrender.com');
+  assert.equal(normalizeSocketUrl('afterlane.onrender.com/path'), 'https://afterlane.onrender.com');
+  assert.equal(normalizeSocketUrl('192.168.1.25:3000'), 'http://192.168.1.25:3000');
+  assert.equal(normalizeSocketUrl('ftp://invalid.example.com'), null);
+});
+
+test('buildVercelOutput generates static frontend, Three deps, Socket.IO client, and multiplayer config', async () => {
+  const outDir = await mkdtemp(resolve(tmpdir(), 'afterlane-vercel-dist-'));
+  try {
+    const result = await buildVercelOutput({
+      outDir,
+      env: { MULTIPLAYER_URL: 'https://socket-in.example.com/' },
+    });
+
+    for (const rel of [
+      'index.html',
+      'download.html',
+      'sw.js',
+      'socket.io/socket.io.js',
+      '.well-known/assetlinks.json',
+      'three/build/three.module.js',
+      'offline-assets.json',
+      'model-versions.json',
+      'apk-info.json',
+      'multiplayer-config.json',
+      'healthz.txt',
+    ]) {
+      await access(resolve(outDir, rel));
+    }
+
+    const mpConfig = JSON.parse(await readFile(resolve(outDir, 'multiplayer-config.json'), 'utf8'));
+    assert.equal(mpConfig.defaultServer, 'https://socket-in.example.com');
+    assert.ok(mpConfig.servers.some(s => s.url === 'https://socket-in.example.com'));
+    assert.equal(result.multiplayerConfig.defaultServer, 'https://socket-in.example.com');
+  } finally {
+    await rm(outDir, { recursive: true, force: true });
+  }
+});
+
+test('multiplayer rooms enforce 4-player maxPlayers cap, regional lobby filtering, and CORS config', async () => {
+  const proc = spawn(process.execPath, ['server/index.js'], {
+    cwd: rootDir,
+    env: { ...process.env, PORT: '0', MULTIPLAYER_URL: 'https://edge-socket.example.com' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  const clients = [];
+  try {
+    const baseUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let stderr = '';
+      const timer = setTimeout(() => rejectUrl(new Error(`Server start timeout: ${stderr}`)), 10000);
+      proc.stdout.on('data', chunk => {
+        const m = chunk.toString().match(/http:\/\/[^\s]+/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[0]);
+        }
+      });
+      proc.stderr.on('data', chunk => { stderr += chunk.toString(); });
+      proc.on('exit', code => {
+        clearTimeout(timer);
+        rejectUrl(new Error(`Server exited early (${code}): ${stderr}`));
+      });
+    });
+
+    const configRes = await fetch(`${baseUrl}/multiplayer-config.json`);
+    assert.equal(configRes.status, 200);
+    assert.equal(configRes.headers.get('access-control-allow-origin'), '*');
+    const cfg = await configRes.json();
+    assert.equal(cfg.defaultServer, 'https://edge-socket.example.com');
+
+    const connectClient = () => new Promise((resolveClient, rejectClient) => {
+      const sock = createSocketClient(baseUrl, { forceNew: true, transports: ['websocket'] });
+      clients.push(sock);
+      sock.once('connect', () => resolveClient(sock));
+      sock.once('connect_error', rejectClient);
+    });
+    const emitAck = (sock, event, payload) => new Promise(resolveAck => {
+      sock.emit(event, payload, resolveAck);
+    });
+
+    const host = await connectClient();
+    const created = await emitAck(host, 'join-room', {
+      name: 'Arjun',
+      mode: 'distance',
+      maxPlayers: 4,
+      region: 'India',
+      isPublic: true,
+    });
+    assert.equal(created.maxPlayers, 4);
+    assert.equal(created.region, 'India');
+    assert.equal(created.isPublic, true);
+
+    const browser = await connectClient();
+    const indiaRooms = await emitAck(browser, 'list-rooms', { region: 'India' });
+    assert.equal(indiaRooms.rooms.length, 1);
+    assert.equal(indiaRooms.rooms[0].code, created.code);
+
+    const europeRooms = await emitAck(browser, 'list-rooms', { region: 'Europe' });
+    assert.equal(europeRooms.rooms.length, 0);
+
+    // Fill slots 2, 3, and 4 cleanly, then verify 5th player is rejected.
+    for (const driverName of ['Vikram', 'Karthik', 'Meera']) {
+      const peer = await connectClient();
+      const joined = await emitAck(peer, 'join-room', { name: driverName, code: created.code });
+      assert.equal(joined.code, created.code);
+    }
+
+    const fifth = await connectClient();
+    const rejected = await emitAck(fifth, 'join-room', { name: 'Extra', code: created.code });
+    assert.match(rejected.error, /Room is full \(4\/4\)/);
+  } finally {
+    for (const c of clients) c.disconnect();
     proc.kill();
     await new Promise(r => proc.once('exit', r));
   }
