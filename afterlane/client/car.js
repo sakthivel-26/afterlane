@@ -534,9 +534,70 @@ export function prepareVehicleModel(scene,vehicle) {
   model.scale.setScalar(scale);
   model.position.set(-center.x*scale,-bounds.min.y*scale,-center.z*scale);
   const rigged = vehicle.asset==='starter-m4' ? rigBmwWheels(model) : rigNamedWheels(model);
+  fixInvertedWinding(rigged);
   batchStaticGlbMeshes(rigged);
   rigged.userData.footprint = vehicleFootprint(rigged);
   return rigged;
+}
+
+function fixInvertedWinding(root) {
+  const checked = new WeakSet();
+  const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3();
+  const na = new T.Vector3(), e1 = new T.Vector3(), e2 = new T.Vector3(), fn = new T.Vector3();
+  root.traverse(node => {
+    if (!node.isMesh) return;
+    const g = node.geometry;
+    if (!g || checked.has(g)) return;
+    checked.add(g);
+    const pos = g.attributes?.position;
+    const norm = g.attributes?.normal;
+    if (!pos || !norm) return;
+    const idx = g.index;
+    const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
+    if (!triCount) return;
+    let agree = 0, oppose = 0;
+    const step = triCount > 1200 ? Math.floor(triCount / 600) : 1;
+    for (let t = 0; t < triCount; t += step) {
+      const i0 = idx ? idx.getX(t * 3) : t * 3;
+      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      a.fromBufferAttribute(pos, i0);
+      b.fromBufferAttribute(pos, i1);
+      c.fromBufferAttribute(pos, i2);
+      e1.subVectors(b, a);
+      e2.subVectors(c, a);
+      fn.crossVectors(e1, e2);
+      if (fn.lengthSq() < 1e-18) continue;
+      na.fromBufferAttribute(norm, i0);
+      if (fn.dot(na) >= 0) agree++;
+      else oppose++;
+    }
+    if (oppose <= agree * 1.5) return;
+    if (idx) {
+      const arr = idx.array;
+      for (let t = 0; t < triCount; t++) {
+        const tmp = arr[t * 3 + 1];
+        arr[t * 3 + 1] = arr[t * 3 + 2];
+        arr[t * 3 + 2] = tmp;
+      }
+      idx.needsUpdate = true;
+    } else {
+      for (const attr of Object.values(g.attributes)) {
+        const arr = attr.array;
+        const stride = attr.itemSize;
+        for (let t = 0; t < triCount; t++) {
+          const b1 = (t * 3 + 1) * stride;
+          const b2 = (t * 3 + 2) * stride;
+          for (let k = 0; k < stride; k++) {
+            const tmp = arr[b1 + k];
+            arr[b1 + k] = arr[b2 + k];
+            arr[b2 + k] = tmp;
+          }
+        }
+        attr.needsUpdate = true;
+      }
+    }
+  });
 }
 
 function batchStaticGlbMeshes(root) {
@@ -573,6 +634,26 @@ function batchStaticGlbMeshes(root) {
       name === 'position' || name === 'normal' || name === 'uv'
     );
     const keepAttrs = commonAttrs.filter(attr => raw.every(g => Boolean(g.attributes[attr])));
+    for (const attrName of keepAttrs) {
+      const first = raw[0].attributes[attrName];
+      const uniform = raw.every(g => {
+        const a = g.attributes[attrName];
+        return a.array.constructor === first.array.constructor && a.normalized === first.normalized;
+      });
+      if (uniform) continue;
+      for (const g of raw) {
+        const a = g.attributes[attrName];
+        if (a.array instanceof Float32Array && !a.normalized) continue;
+        const arr = new Float32Array(a.count * a.itemSize);
+        for (let i = 0; i < a.count; i++) {
+          const base = i * a.itemSize;
+          arr[base] = a.getX(i);
+          if (a.itemSize >= 2) arr[base + 1] = a.getY(i);
+          if (a.itemSize >= 3) arr[base + 2] = a.getZ(i);
+        }
+        g.setAttribute(attrName, new T.BufferAttribute(arr, a.itemSize));
+      }
+    }
     const normalized = raw.map(g => {
       for (const attr of Object.keys(g.attributes)) {
         if (!keepAttrs.includes(attr)) g.deleteAttribute(attr);
