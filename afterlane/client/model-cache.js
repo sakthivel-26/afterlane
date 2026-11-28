@@ -5,7 +5,13 @@ let databaseRequest;
 let versionsRequest;
 
 function modelVersions() {
-  versionsRequest ??= fetch('/model-versions.json',{cache:'no-store'}).then(response=>{
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return Promise.resolve(null);
+  }
+  const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(2500)
+    : undefined;
+  versionsRequest ??= fetch('/model-versions.json',{cache:'no-store',signal}).then(response=>{
     if (!response.ok) throw new Error('Model version list unavailable');
     return response.json();
   }).catch(()=>{
@@ -17,7 +23,9 @@ function modelVersions() {
 
 export async function hasAsset(path) {
   const versions = await modelVersions();
-  return versions ? Boolean(versions[path]) : true;
+  if (versions) return Boolean(versions[path]);
+  try { return Boolean(await globalThis.caches?.match(path)); }
+  catch { return false; }
 }
 
 function database() {
@@ -73,7 +81,7 @@ export async function loadCachedModel(loader,path,revision) {
     if (cached) await remove();
     throw new Error(`Model unavailable: ${path}`);
   }
-  if (cached && ((!versions && !revision) || cached.version===cacheVersion)) {
+  if (cached && (!versions || cached.version===cacheVersion)) {
     try { return await parse(cached.bytes); }
     catch {
       await remove();
