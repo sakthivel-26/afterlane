@@ -25,6 +25,28 @@
 }
 .touch-steering, .touch-actions { gap:8px; }
 .touch-utility { display:grid; gap:6px; width:var(--gate-width); }
+.touch-center-toggles {
+  position:absolute;
+  left:50%;
+  bottom:0;
+  transform:translateX(-50%);
+  display:flex;
+  align-items:center;
+  gap:6px;
+  pointer-events:none;
+}
+#touch-drive .touch-center-toggles button {
+  min-height:clamp(26px,4.5vw,36px);
+  padding:4px 9px;
+  font-size:clamp(10px,1.7vw,12.5px);
+  font-weight:750;
+  white-space:nowrap;
+  border-radius:10px;
+}
+@media(max-width:740px) {
+  .touch-center-toggles { gap:4px; }
+  #touch-drive .touch-center-toggles button { padding:3px 7px; font-size:10px; }
+}
 
 #touch-drive button {
   pointer-events:auto;

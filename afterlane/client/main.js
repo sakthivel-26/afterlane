@@ -265,6 +265,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const touchTransmission = document.querySelector('#touch-transmission');
   const handbrakeButtons = document.querySelectorAll('[data-drive="Space"]');
   const touchSmoke = document.querySelector('#touch-smoke');
+  const touchHeadlights = document.querySelector('#touch-headlights');
+  const touchWipers = document.querySelector('#touch-wipers');
+  const touchCabinLight = document.querySelector('#touch-cabin-light');
   const touchWheelElement = document.querySelector('#touch-wheel');
   const touchArrows = document.querySelector('#touch-arrows');
   const touchWheel = bindTouchWheel(touchWheelElement);
@@ -814,8 +817,43 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       start.focus();
     }
     updateMissionHud();
+    syncAccessoryButtons();
     saveSolo();
   }
+
+  function syncAccessoryButtons() {
+    const beamLabel = headlights === 2 ? 'High' : headlights ? 'Low' : 'Off';
+    if (touchHeadlights) {
+      touchHeadlights.textContent = `Lights · ${beamLabel}`;
+      touchHeadlights.setAttribute('aria-pressed', String(headlights > 0));
+    }
+    if (touchWipers) {
+      touchWipers.textContent = `Wipers · ${settings.wipers}`;
+      touchWipers.setAttribute('aria-pressed', String(settings.wipers !== 'Off'));
+    }
+    if (touchCabinLight) {
+      touchCabinLight.textContent = `Cabin · ${settings.cabinLight}`;
+      touchCabinLight.setAttribute('aria-pressed', String(settings.cabinLight === 'On'));
+    }
+  }
+  function toggleHeadlights() {
+    headlights = (headlights + 1) % 3;
+    syncAccessoryButtons();
+  }
+  function toggleCabinLight() {
+    settings.cabinLight = settings.cabinLight === 'On' ? 'Off' : 'On';
+    options.save();
+    syncAccessoryButtons();
+  }
+  function toggleWipers() {
+    settings.wipers = settings.wipers === 'Off' ? 'Auto' : 'Off';
+    options.save();
+    syncAccessoryButtons();
+  }
+  touchHeadlights?.addEventListener('click', event => { toggleHeadlights(); event.currentTarget.blur(); });
+  touchWipers?.addEventListener('click', event => { toggleWipers(); event.currentTarget.blur(); });
+  touchCabinLight?.addEventListener('click', event => { toggleCabinLight(); event.currentTarget.blur(); });
+  syncAccessoryButtons();
 
   function setView(index) {
     mode = index;
@@ -955,15 +993,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     if (event.code === 'KeyF' && !event.repeat) changeFlightMode();
     if (!event.repeat && event.code.startsWith('Shift')) shift(1);
     if (!event.repeat && event.code.startsWith('Control')) shift(-1);
-    if (!event.repeat && event.code === 'KeyH') headlights = (headlights+1)%3;
-    if (!event.repeat && !options.modalOpen && event.code === 'KeyL') {
-      settings.cabinLight = settings.cabinLight === 'On' ? 'Off' : 'On';
-      options.save();
-    }
-    if (!event.repeat && !options.modalOpen && event.code === 'KeyR') {
-      settings.wipers = settings.wipers === 'Off' ? 'Auto' : 'Off';
-      options.save();
-    }
+    if (!event.repeat && event.code === 'KeyH') toggleHeadlights();
+    if (!event.repeat && !options.modalOpen && event.code === 'KeyL') toggleCabinLight();
+    if (!event.repeat && !options.modalOpen && event.code === 'KeyR') toggleWipers();
     if (!event.repeat && event.code === 'KeyQ') signal = signal === -1 ? 0 : -1;
     if (!event.repeat && event.code === 'KeyE') signal = signal === 1 ? 0 : 1;
     if (event.code === 'Escape' && started && !crashed && (!activeMission || activeMission.status === 'active') && !event.repeat && !options.modalOpen && (!rooms.active || rooms.canDrive)) setPlaying(!playing);
