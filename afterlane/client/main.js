@@ -1380,11 +1380,11 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     scene.fog.density = Math.max(isMobileDevice ? .0034 : .0024, .0066+wet*.0034+(snowy ? .0026 : 0)-daylight*(isMobileDevice ? .0032 : .0042));
     ambient.color.copy(nightSky).lerp(sunSky, sunBlend);
     ambient.groundColor.copy(nightGround).lerp(sunGround, sunBlend);
-    ambient.intensity = .08+neighborhoodLight*.16+daylight*.98;
-    scene.environmentIntensity = .04+neighborhoodLight*.04+daylight*.31;
+    ambient.intensity = .008+neighborhoodLight*.22+daylight*1.05;
+    scene.environmentIntensity = .006+neighborhoodLight*.07+daylight*.34;
     key.color.copy(nightKeyColor).lerp(sunColor, sunBlend);
-    key.intensity = .02+neighborhoodLight*.06+daylight*(1.76-wet*.75);
-    moon.intensity = (.12+neighborhoodLight*.10)*(1-wet*.85)*(1-daylight)+flash*4.5;
+    key.intensity = .004+neighborhoodLight*.08+daylight*(1.78-wet*.75);
+    moon.intensity = (.012+neighborhoodLight*.18)*(1-wet*.85)*(1-daylight)+flash*4.5;
     renderer.toneMappingExposure = 1 - daylight*.16;
     for (const beam of beams) {
       beam.intensity = BEAM_INTENSITY[headlights]*beamGlare*(1-daylight*.82);

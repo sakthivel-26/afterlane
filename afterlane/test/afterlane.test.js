@@ -13,6 +13,7 @@ import { hasAsset, loadCachedModel } from '../client/model-cache.js';
 import { buildTraffic } from '../client/traffic.js';
 import { normalizeSocketUrl } from '../client/rooms.js';
 import { buildVercelOutput } from '../scripts/build-vercel.js';
+import { districtAt, routeCycleLength } from '../client/route.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -422,4 +423,20 @@ test('multiplayer rooms enforce 4-player maxPlayers cap, regional lobby filterin
     proc.kill();
     await new Promise(r => proc.once('exit', r));
   }
+});
+
+test('route cycles through 3km lit City, 5km dark Forest, 3km Bridge, 10km Desert, 10km Ice, and 3km Bridge', () => {
+  assert.equal(districtAt(100).name, 'City');
+  assert.equal(districtAt(100).lit, true);
+  assert.equal(districtAt(3500).kind, 'forest');
+  assert.equal(districtAt(3500).lit, false);
+  assert.equal(districtAt(3500).ambient, 0);
+  assert.equal(districtAt(8500).kind, 'bridge');
+  assert.equal(districtAt(12000).kind, 'desert');
+  assert.equal(districtAt(12000).ambient, 0);
+  assert.equal(districtAt(22000).kind, 'ice');
+  assert.equal(districtAt(22000).ambient, 0);
+  assert.equal(districtAt(31500).kind, 'bridge');
+  assert.equal(districtAt(routeCycleLength + 100).name, 'City');
+  assert.equal(districtAt(routeCycleLength + 100).lit, true);
 });
