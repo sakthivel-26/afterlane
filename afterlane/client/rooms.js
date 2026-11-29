@@ -1,9 +1,11 @@
 import * as T from 'three';
 import { roadX, roadPosition } from './road-layout.js';
+import { loadVehicleAsset } from './car.js';
 import { playerTurn } from './collision.js';
 import { trafficVehicle, vehicleBody } from './traffic.js';
 import { trafficSpecs, vehicles } from './vehicle-specs.js';
 import { newRouteProgress } from './route.js';
+import { wheelAnimator } from './wheel-motion.js';
 
 const waitingRoute = newRouteProgress();
 const SERVER_STORAGE_KEY = 'afterlane-socket-url';
@@ -170,7 +172,8 @@ export function connectRooms(scene, settings, hooks) {
       socket.disconnect();
     }
     socketTargetUrl = cleanUrl;
-    socket = cleanUrl ? window.io(cleanUrl, { autoConnect: false }) : window.io({ autoConnect: false });
+    const opts = { autoConnect: false, transports: ['websocket', 'polling'] };
+    socket = cleanUrl ? window.io(cleanUrl, opts) : window.io(opts);
     bindSocketEvents(socket);
     return socket;
   }
@@ -304,7 +307,7 @@ export function connectRooms(scene, settings, hooks) {
     const customRow = labelRow('Socket server URL', customWrap);
     customRow.hidden = isPreset && serverSelect.value !== '__custom__';
 
-    const publicToggle = make('input', '', { type: 'checkbox', checked: false });
+    const publicToggle = make('input', '', { type: 'checkbox', checked: true });
     const publicLabel = make('label', '', { className: 'room-check' });
     publicLabel.append(publicToggle, make('span', 'Show in region lobby (let nearby/country players see and join)'));
 
@@ -423,22 +426,37 @@ export function connectRooms(scene, settings, hooks) {
       if (!sock) return;
       lobbyList.replaceChildren(make('p', `Checking public rooms in ${regionSelect.value}…`, { className: 'room-meta' }));
       if (!sock.connected) sock.connect();
-      sock.timeout(12000).emit('list-rooms', { region: regionSelect.value }, (error, res) => {
-        if (error || !Array.isArray(res?.rooms)) {
-          lobbyList.replaceChildren(make('p', `Could not load rooms from ${serverLabel(activeServer)}.`, { className: 'room-meta' }));
-          return;
-        }
-        if (!res.rooms.length) {
-          lobbyList.replaceChildren(make('p', `No public rooms waiting in ${regionSelect.value} yet. Create one above!`, { className: 'room-meta' }));
-          return;
-        }
-        lobbyList.replaceChildren(...res.rooms.map(r => {
+      const renderRooms = (rooms, noteText = '') => {
+        const items = rooms.map(r => {
           const item = make('div', '', { className: 'room-lobby-item' });
           const info = make('div', '');
           info.append(make('strong', `${r.code} · ${r.hostName}`), make('small', `${r.mode} · ${r.players}/${r.maxPlayers} drivers · ${r.region}`));
           item.append(info, button('Join', () => join(r.code)));
           return item;
-        }));
+        });
+        if (noteText) items.unshift(make('p', noteText, { className: 'room-meta' }));
+        lobbyList.replaceChildren(...items);
+      };
+      sock.timeout(12000).emit('list-rooms', { region: regionSelect.value }, (error, res) => {
+        if (error || !Array.isArray(res?.rooms)) {
+          lobbyList.replaceChildren(make('p', `Could not load rooms from ${serverLabel(activeServer)}.`, { className: 'room-meta' }));
+          return;
+        }
+        if (res.rooms.length) {
+          renderRooms(res.rooms);
+          return;
+        }
+        if (regionSelect.value === 'Global') {
+          lobbyList.replaceChildren(make('p', 'No public rooms waiting yet. Create one above!', { className: 'room-meta' }));
+          return;
+        }
+        sock.timeout(12000).emit('list-rooms', { region: 'All' }, (fallbackErr, allRes) => {
+          if (fallbackErr || !Array.isArray(allRes?.rooms) || !allRes.rooms.length) {
+            lobbyList.replaceChildren(make('p', `No public rooms waiting in ${regionSelect.value} yet. Create one above!`, { className: 'room-meta' }));
+            return;
+          }
+          renderRooms(allRes.rooms, `No rooms in ${regionSelect.value} · Showing open rooms in other regions:`);
+        });
       });
     }
 
@@ -558,8 +576,9 @@ export function connectRooms(scene, settings, hooks) {
       if (!map.has(entry.id)) map.set(entry.id, { ...create(entry), station, offset });
       const car = map.get(entry.id);
       const previousStation = car.station, previousOffset = car.offset;
-      car.station = T.MathUtils.damp(car.station, station, 13, dt);
-      car.offset = T.MathUtils.damp(car.offset, offset, 13, dt);
+      const predictedStation = car.station + (entry.speed || 0) * Math.min(dt, 0.1);
+      car.station = T.MathUtils.damp(predictedStation, station, 18, dt);
+      car.offset = T.MathUtils.damp(car.offset, offset, 18, dt);
       car.headlights = entry.headlights !== false;
       const position = roadPosition(car.station, car.offset);
       car.body.position.set(position.x - roadX(distance), 0, position.z + distance);
@@ -570,6 +589,32 @@ export function connectRooms(scene, settings, hooks) {
       car.flashSignal?.(entry.signal, entry.signalAge ?? 0);
       car.animateWheels(Math.abs(travel) < 4 ? travel : 0, steer);
     }
+  }
+
+  function createRemoteVehicle(p) {
+    const vehicle = vehicles[p.vehicle] ?? vehicles[0];
+    const car = vehicleBody(scene, vehicle.type, p.color, vehicle.style);
+    const fallbackParts = car.body.children.filter(node => node.name !== 'Contact shade');
+    const rollFallback = car.animateWheels;
+    let rollDetailed = null;
+    car.animateWheels = (travel, steer) => {
+      rollFallback(travel, steer);
+      rollDetailed?.(travel, steer);
+    };
+    void loadVehicleAsset(vehicle).then(asset => {
+      if (!asset || !car.body.parent) return;
+      const detailed = asset.clone(true);
+      detailed.traverse(node => {
+        if (node.isMesh) {
+          node.castShadow = true;
+          node.userData.sharedVehicleGeometry = true;
+        }
+      });
+      for (const part of fallbackParts) part.visible = false;
+      car.body.add(detailed);
+      rollDetailed = wheelAnimator(detailed);
+    });
+    return car;
   }
 
   return {
@@ -586,16 +631,13 @@ export function connectRooms(scene, settings, hooks) {
     get score() { return state?.players.find(player => player.id === socket?.id)?.score || 0; },
     get vehicle() { return selectedVehicle; },
     send(now, drive) {
-      if (!socket || !this.canDrive || now - lastSent < 50) return;
+      if (!socket || !this.canDrive || now - lastSent < 33) return;
       lastSent = now;
       socket.volatile.emit('drive', drive);
     },
     render(distance, dt) {
       if (!state || !socket) return;
-      sync(remote, state.players.filter(p => p.id !== socket.id), distance, dt, p => {
-        const vehicle = vehicles[p.vehicle] ?? vehicles[0];
-        return vehicleBody(scene, vehicle.type, p.color, vehicle.style);
-      });
+      sync(remote, state.players.filter(p => p.id !== socket.id), distance, dt, createRemoteVehicle);
       sync(npcs, state.npcs, distance, dt, p => trafficVehicle(scene, ...trafficSpecs[p.type]));
     },
     visitVisible(visit) {

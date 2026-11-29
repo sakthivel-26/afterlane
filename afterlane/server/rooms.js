@@ -76,6 +76,7 @@ export function attachRooms(server,modelFootprints) {
     : '*';
   const io = new Server(server,{
     maxHttpBufferSize:8192,
+    perMessageDeflate:false,
     cors:{origin:corsOrigin,methods:['GET','POST']},
   });
   const rooms = new Map();
@@ -157,7 +158,7 @@ export function attachRooms(server,modelFootprints) {
       if (!room?.started || room.winner || !state || typeof state !== 'object') return;
       const now = Date.now();
       const p = room.players.get(socket.id);
-      if (now < room.started || now < p.respawn || now-p.last < 32) return;
+      if (now < room.started || now < p.respawn || now-p.last < 20) return;
       const {distance,x,speed,steering} = state;
       if (![distance,x,speed,steering].every(Number.isFinite)) return;
       const dt = Math.min(2.0,(now-p.last)/1000);
@@ -239,6 +240,6 @@ export function attachRooms(server,modelFootprints) {
               signal:npc.signal,signalAge:npc.signalAge,turn:trafficTurn(npc)}))});
       }
     }
-  },100).unref();
+  },45).unref();
   return io;
 }
