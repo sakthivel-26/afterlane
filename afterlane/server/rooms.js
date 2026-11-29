@@ -8,9 +8,32 @@ import { vehicleBody } from '../client/traffic.js';
 
 const modes = { distance:'Distance Race', score:'Score Attack' };
 const trafficSizes = trafficSpecs.map(([type,,style]) => dimensions(type,style));
-const raceLength = 5000;
+const defaultRaceLength = 5000;
 const scoreDuration = 180;
 const clamp = (n,min,max) => Math.min(max,Math.max(min,n));
+const GRID_SLOTS = [
+  { x: -1.84, distance: 0 },
+  { x:  1.84, distance: 0 },
+  { x: -5.52, distance: 0 },
+  { x:  5.52, distance: 0 },
+  { x: -1.84, distance: -9 },
+  { x:  1.84, distance: -9 },
+  { x: -5.52, distance: -9 },
+  { x:  5.52, distance: -9 },
+];
+
+function pickGridSlot(players) {
+  const used = new Set();
+  for (const player of players.values()) used.add(player.slot);
+  for (let i = 0; i < GRID_SLOTS.length; i++) {
+    if (!used.has(i)) return i;
+  }
+  return players.size % GRID_SLOTS.length;
+}
+
+function formatModeLabel(room) {
+  return room.mode === 'distance' ? `Distance Race · ${room.raceDistance} m` : modes[room.mode];
+}
 
 function createWorld(seed) {
   return Array.from({length:220},(_,i) => {
@@ -80,7 +103,8 @@ export function attachRooms(server,modelFootprints) {
         openRooms.push({
           code: target.code,
           hostName: hostPlayer?.name || 'Driver',
-          mode: modes[target.mode],
+          mode: formatModeLabel(target),
+          raceDistance: target.raceDistance,
           players: target.players.size,
           maxPlayers: target.maxPlayers,
           region: target.region,
@@ -99,6 +123,8 @@ export function attachRooms(server,modelFootprints) {
       const requested = request.code?.trim().toUpperCase();
       const index = Number.isInteger(request.vehicle) && vehicles[request.vehicle] ? request.vehicle : 0;
       const maxPlayers = Number.isInteger(request.maxPlayers) ? clamp(request.maxPlayers,2,8) : 8;
+      const rawDist = Number(request.raceDistance);
+      const raceDistance = Number.isFinite(rawDist) ? clamp(Math.round(rawDist),500,20000) : defaultRaceLength;
       const region = request.region?.trim().slice(0,32) || 'Global';
       const isPublic = Boolean(request.isPublic);
       let target;
@@ -109,16 +135,18 @@ export function attachRooms(server,modelFootprints) {
       } else {
         let code;
         do { code = randomBytes(3).toString('hex').toUpperCase(); } while (rooms.has(code));
-        target = {code, mode:request.mode === 'score' ? 'score' : 'distance', maxPlayers, region, isPublic,
+        target = {code, mode:request.mode === 'score' ? 'score' : 'distance', raceDistance, maxPlayers, region, isPublic,
           host:socket.id, players:new Map(),elapsed:0,route:newRouteProgress(),npcs:createWorld(randomBytes(4).readUInt32LE())};
         rooms.set(code,target);
       }
       leave();
       room = target;
+      const slot = pickGridSlot(room.players);
+      const spawn = GRID_SLOTS[slot];
       const color = /^#[0-9a-f]{6}$/i.test(request.color ?? '') ? request.color : '#628e99';
-      room.players.set(socket.id,{name,vehicle:index,color,distance:0,x:1.84,speed:0,steering:0,headlights:true,signal:0,score:0,furthest:0,passed:new Set(),near:new Set(),last:Date.now(),respawn:0});
+      room.players.set(socket.id,{slot,name,vehicle:index,color,distance:spawn.distance,x:spawn.x,speed:0,steering:0,headlights:true,signal:0,score:0,furthest:0,passed:new Set(),near:new Set(),last:Date.now(),respawn:0});
       socket.join(room.code);
-      ack({code:room.code,maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic});
+      ack({code:room.code,maxPlayers:room.maxPlayers,raceDistance:room.raceDistance,region:room.region,isPublic:room.isPublic,spawn});
     });
     socket.on('start-room',() => {
       if (!room || room.started || room.host !== socket.id) return;
@@ -175,7 +203,7 @@ export function attachRooms(server,modelFootprints) {
           if (p.near.delete(npc.id)) p.score += 10;
         }
       }
-      if (room.mode === 'distance' && p.distance >= raceLength) room.winner = socket.id;
+      if (room.mode === 'distance' && p.distance >= room.raceDistance) room.winner = socket.id;
     });
   });
   setInterval(() => {
@@ -202,8 +230,8 @@ export function attachRooms(server,modelFootprints) {
       const players = ranked.map(([id,{name,vehicle,color,distance,x,speed,steering,headlights,signal,score}]) =>
         ({id,name,vehicle,color,distance,x,speed,steering,headlights,signal,score}));
       for (const [id,p] of room.players) {
-        io.to(id).volatile.emit('room-state',{code:room.code,host:room.host,mode:modes[room.mode],
-          maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic,
+        io.to(id).volatile.emit('room-state',{code:room.code,host:room.host,mode:formatModeLabel(room),
+          raceDistance:room.raceDistance,maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic,
           started:room.started || 0,now,elapsed,
           winner:room.winner,route:room.route,players,
           npcs:room.npcs.filter(npc => Math.abs(npc.station-p.distance)<450)

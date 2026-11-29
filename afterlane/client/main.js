@@ -400,6 +400,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   }
   function startMission(mission) {
     audio.wake();
+    if (rooms.active) rooms.leave();
     reset();
     started = false;
     activeMission = {
@@ -641,7 +642,12 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const enableChaseOrbit = bindChaseOrbit(viewport,document.querySelector('#chase-tools'),settings,options.save);
   const rooms = connectRooms(scene,settings,{
     pause:() => { audio.wake(); if (playing) setPlaying(false); },
-    start:() => { reset(); setPlaying(true); },
+    start:spawn => {
+      activeMission = null;
+      updateMissionHud();
+      reset(spawn);
+      setPlaying(true);
+    },
     leave:restoreSolo,
     finish:heading => {
       setPlaying(false);
@@ -649,18 +655,25 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       intro.querySelector('.sub').textContent = heading;
       start.textContent = 'Resume unavailable';
     },
-    correct: state => { distance = state.distance; x = state.x; speed = state.speed; }
+    correct: state => {
+      distance = state.distance;
+      x = state.x;
+      speed = state.speed;
+      chaseLateral = x;
+    }
   });
   const lightTraffic = trafficLighting(scene,visit => {
     if (rooms.active) rooms.visitVisible(visit);
     else traffic.visitVisible(visit);
   });
 
-  function reset() {
+  function reset(spawn = null) {
     flight = createFlight();
     crashed = false;
     soloDirty = false;
-    speed = distance = steering = yaw = yawRate = lateralSpeed = points = distancePoints = gameTime = 0;
+    speed = steering = yaw = yawRate = lateralSpeed = points = distancePoints = gameTime = 0;
+    distance = spawn?.distance ?? 0;
+    x = spawn?.x ?? 1.84;
     health = 100;
     impactGraceUntil = 0;
     updateDurability();
@@ -671,13 +684,12 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     gear = 1;
     rpm = 850;
     lastShift = -Infinity;
-    x = 1.84;
-    chaseHeading = roadYaw(0);
+    chaseHeading = roadYaw(distance);
     chaseLateral = x;
     chaseAltitude = 0;
     chaseZoom = 0;
     suspension.reset();
-    traffic.reset(0);
+    traffic.reset(distance);
     actors.clear();
   }
 
@@ -906,7 +918,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   });
   start.addEventListener('click', () => {
     audio.wake();
-    if (rooms.active && !rooms.canDrive) return;
+    if (rooms.active && !rooms.canDrive) {
+      document.querySelector('#multiplayer')?.click();
+      return;
+    }
     if (activeMission && activeMission.status !== 'active') {
       activeMission = null;
       reset();

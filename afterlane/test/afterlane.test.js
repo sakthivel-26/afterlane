@@ -349,28 +349,36 @@ test('multiplayer rooms enforce 4-player maxPlayers cap, regional lobby filterin
     const created = await emitAck(host, 'join-room', {
       name: 'Arjun',
       mode: 'distance',
+      raceDistance: 1500,
       maxPlayers: 4,
       region: 'India',
       isPublic: true,
     });
     assert.equal(created.maxPlayers, 4);
+    assert.equal(created.raceDistance, 1500);
     assert.equal(created.region, 'India');
     assert.equal(created.isPublic, true);
+    assert.ok(created.spawn && typeof created.spawn.x === 'number');
+
+    const spawns = new Set([`${created.spawn.distance}:${created.spawn.x}`]);
 
     const browser = await connectClient();
     const indiaRooms = await emitAck(browser, 'list-rooms', { region: 'India' });
     assert.equal(indiaRooms.rooms.length, 1);
     assert.equal(indiaRooms.rooms[0].code, created.code);
+    assert.equal(indiaRooms.rooms[0].raceDistance, 1500);
 
     const europeRooms = await emitAck(browser, 'list-rooms', { region: 'Europe' });
     assert.equal(europeRooms.rooms.length, 0);
 
-    // Fill slots 2, 3, and 4 cleanly, then verify 5th player is rejected.
+    // Fill slots 2, 3, and 4 cleanly with distinct grid positions, then verify 5th player is rejected.
     for (const driverName of ['Vikram', 'Karthik', 'Meera']) {
       const peer = await connectClient();
       const joined = await emitAck(peer, 'join-room', { name: driverName, code: created.code });
       assert.equal(joined.code, created.code);
+      spawns.add(`${joined.spawn.distance}:${joined.spawn.x}`);
     }
+    assert.equal(spawns.size, 4);
 
     const fifth = await connectClient();
     const rejected = await emitAck(fifth, 'join-room', { name: 'Extra', code: created.code });

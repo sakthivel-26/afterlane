@@ -74,7 +74,8 @@ export function connectRooms(scene, settings, hooks) {
   let config = { defaultServer: '', servers: [] };
   let activeServer = queryServer ?? safeStorageGet(SERVER_STORAGE_KEY) ?? '';
   let selectedRegion = (queryRegion && REGIONS.includes(queryRegion) ? queryRegion : null) || safeStorageGet(REGION_STORAGE_KEY) || detectDefaultRegion();
-  let roomMaxPlayers = 4, roomRegion = selectedRegion, roomPublic = false;
+  let roomMaxPlayers = 4, roomDistance = 5000, roomRegion = selectedRegion, roomPublic = false;
+  let mySpawn = { distance: 0, x: 1.84 };
   let socket = null;
   let socketTargetUrl = null;
 
@@ -115,25 +116,32 @@ export function connectRooms(scene, settings, hooks) {
       if (snapshot.code !== roomCode) return;
       const previousHost = state?.host;
       const previousCount = state?.players?.length ?? 0;
+      const previousStarted = Boolean(state?.started);
       state = snapshot;
       clockOffset = Date.now() - state.now;
       if (snapshot.maxPlayers) roomMaxPlayers = snapshot.maxPlayers;
+      if (snapshot.raceDistance) roomDistance = snapshot.raceDistance;
       if (snapshot.region) roomRegion = snapshot.region;
       if (typeof snapshot.isPublic === 'boolean') roomPublic = snapshot.isPublic;
-      if (panel.open && title.textContent === 'Room ' + roomCode && (previousHost !== state.host || previousCount !== state.players.length)) {
+      const me = state.players.find(p => p.id === sock.id);
+      if (!begun && me && (me.distance !== mySpawn.distance || me.x !== mySpawn.x)) {
+        mySpawn = { distance: me.distance, x: me.x };
+        hooks.correct({ distance: mySpawn.distance, x: mySpawn.x, speed: 0 });
+      }
+      if (panel.open && title.textContent === 'Room ' + roomCode && (previousHost !== state.host || previousCount !== state.players.length || previousStarted !== Boolean(state.started) || (state.started && !begun))) {
         roomScreen();
       }
       const countTag = `${state.players.length}/${state.maxPlayers || roomMaxPlayers}`;
       const header = state.winner ? 'Winner · ' + (state.players.find(p => p.id === state.winner)?.name || 'Driver') :
         !state.started ? `Room ${roomCode} (${countTag}) · Waiting for host` : state.now < state.started ?
           'Starting in ' + Math.ceil((state.started - state.now) / 1000) :
-          state.mode === 'Score Attack' ? Math.max(0, Math.ceil(180 - state.elapsed)) + ' s remaining' : 'Distance Race · 5 km';
+          state.mode === 'Score Attack' ? Math.max(0, Math.ceil(180 - state.elapsed)) + ' s remaining' : `Distance Race · ${roomDistance} m`;
       hud.replaceChildren(make('strong', header), ...state.players.map(p => make('div', p.name + ' · ' + Math.max(0, Math.floor(p.distance)) + ' m · ' + p.score + ' pts')));
       hud.hidden = false;
       if (!begun && state.started && state.now >= state.started) {
         begun = true;
         if (panel.open) panel.close();
-        hooks.start();
+        hooks.start(mySpawn);
       }
       if (!finished && state.winner) {
         finished = true;
@@ -229,8 +237,27 @@ export function connectRooms(scene, settings, hooks) {
     const name = make('input', '', { placeholder: 'Driver name', maxLength: 20 });
     const code = make('input', '', { placeholder: 'Room code', maxLength: 6, value: initialRoomCode });
     const color = make('input', '', { type: 'color', value: vehicles[settings.selected].color });
-    const mode = make('select', '');
-    mode.append(make('option', 'Distance Race · 5 km', { value: 'distance' }), make('option', 'Score Attack · 3 minutes', { value: 'score' }));
+    const distanceSelect = make('select', '');
+    distanceSelect.append(
+      make('option', '1,000 m (1 km)', { value: '1000' }),
+      make('option', '1,500 m (1.5 km)', { value: '1500' }),
+      make('option', '2,000 m (2 km)', { value: '2000' }),
+      make('option', '3,000 m (3 km)', { value: '3000' }),
+      make('option', '5,000 m (5 km)', { value: '5000' }),
+      make('option', '10,000 m (10 km)', { value: '10000' }),
+      make('option', 'Custom meters…', { value: 'custom' }),
+    );
+    distanceSelect.value = '5000';
+    const customDistanceInput = make('input', '', { type: 'number', min: 500, max: 20000, step: 100, value: '2500', placeholder: '500 - 20000 m' });
+    const customDistanceRow = labelRow('Custom distance (m)', customDistanceInput);
+    customDistanceRow.hidden = true;
+    distanceSelect.addEventListener('change', () => {
+      customDistanceRow.hidden = distanceSelect.value !== 'custom';
+    });
+    const selectedRaceDistance = () => {
+      const raw = distanceSelect.value === 'custom' ? Number(customDistanceInput.value) : Number(distanceSelect.value);
+      return Number.isFinite(raw) ? T.MathUtils.clamp(Math.round(raw), 500, 20000) : 5000;
+    };
 
     const regionSelect = make('select', '');
     for (const r of REGIONS) regionSelect.append(make('option', r, { value: r }));
@@ -348,6 +375,7 @@ export function connectRooms(scene, settings, hooks) {
       selectedRegion = regionSelect.value;
       safeStorageSet(REGION_STORAGE_KEY, selectedRegion);
       const maxPlayers = Number(sizeSelect.value) || 4;
+      const raceDistance = selectedRaceDistance();
       const hostDisp = serverLabel(activeServer);
       status.textContent = sock.connected ? 'Joining room…' : `Connecting to ${hostDisp} (free hosts may take 20–40s to wake)…`;
       const waitMs = sock.connected ? 8000 : 25000;
@@ -355,7 +383,8 @@ export function connectRooms(scene, settings, hooks) {
       sock.timeout(waitMs).emit('join-room', {
         name: name.value,
         code: requestedCode,
-        mode: mode.value,
+        mode: 'distance',
+        raceDistance,
         color: color.value,
         vehicle: settings.selected,
         maxPlayers,
@@ -370,8 +399,11 @@ export function connectRooms(scene, settings, hooks) {
         }
         roomCode = result.code;
         roomMaxPlayers = result.maxPlayers || maxPlayers;
+        roomDistance = result.raceDistance || raceDistance;
         roomRegion = result.region || selectedRegion;
         roomPublic = Boolean(result.isPublic);
+        mySpawn = result.spawn ?? { distance: 0, x: 1.84 };
+        hooks.correct({ distance: mySpawn.distance, x: mySpawn.x, speed: 0 });
         roomScreen();
       });
     }
@@ -435,7 +467,8 @@ export function connectRooms(scene, settings, hooks) {
       labelRow('Region / Country', regionSelect),
       labelRow('Socket server', quickCheckRow),
       customRow,
-      labelRow('New room mode', mode),
+      labelRow('Race distance', distanceSelect),
+      customDistanceRow,
       labelRow('Room size', sizeSelect),
       publicLabel,
       labelRow('Join code', code),
@@ -483,7 +516,10 @@ export function connectRooms(scene, settings, hooks) {
 
     const driverCount = state?.players?.length ?? 1;
     const visibilityLabel = roomPublic ? 'Public in region' : 'Private code / link';
-    const summary = make('p', `${state?.mode || 'Connecting…'} · ${roomRegion} · ${driverCount}/${roomMaxPlayers} drivers · ${visibilityLabel}`);
+    const countdownText = state?.started && !begun
+      ? ` · Starting in ${Math.max(1, Math.ceil((state.started - state.now) / 1000))}…`
+      : '';
+    const summary = make('p', `${state?.mode || `Distance Race · ${roomDistance} m`} · ${roomRegion} · ${driverCount}/${roomMaxPlayers} drivers · ${visibilityLabel}${countdownText}`);
     const roster = make('div', '', { className: 'room-lobby' });
     if (state?.players?.length) {
       roster.replaceChildren(
