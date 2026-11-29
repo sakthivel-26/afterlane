@@ -293,7 +293,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   gctx.fillRect(0, 0, 64, 64);
   const playerGlowTex = new T.CanvasTexture(glowCanvas);
   const headGlowMat = new T.SpriteMaterial({ map: playerGlowTex, color: 0xffe4bc, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: .75 });
-  const tailPlayerGlowMat = new T.SpriteMaterial({ map: playerGlowTex, color: 0xff283e, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: .78 });
+  const tailPlayerGlowMat = new T.SpriteMaterial({ map: playerGlowTex, color: 0xff283e, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: .82 });
+  const tailLensMat = new T.MeshBasicMaterial({ color: 0xff2438, toneMapped: false });
+  const tailRoadWashMat = new T.MeshBasicMaterial({ map: playerGlowTex, color: 0xff1c32, transparent: true, blending: T.AdditiveBlending, depthWrite: false, toneMapped: false, opacity: .45 });
   const playerGlowGroup = group(car.exterior);
   const playerHeadGlows = [-1, 1].map(side => {
     const sp = new T.Sprite(headGlowMat);
@@ -302,13 +304,24 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     playerGlowGroup.add(sp);
     return sp;
   });
+  const tailLensGeom = new T.BoxGeometry(.24, .07, .045);
+  const playerTailLenses = [-1, 1].map(side => {
+    const lens = new T.Mesh(tailLensGeom, tailLensMat);
+    lens.position.set(side * .67, .68, 2.07);
+    playerGlowGroup.add(lens);
+    return lens;
+  });
   const playerTailGlows = [-1, 1].map(side => {
     const sp = new T.Sprite(tailPlayerGlowMat);
-    sp.position.set(side * .67, .68, 2.08);
+    sp.position.set(side * .67, .68, 2.09);
     sp.scale.set(.95, .68, 1);
     playerGlowGroup.add(sp);
     return sp;
   });
+  const playerTailRoadWash = new T.Mesh(new T.PlaneGeometry(2.8, 2.4), tailRoadWashMat);
+  playerTailRoadWash.rotation.x = -Math.PI / 2;
+  playerTailRoadWash.position.set(0, .035, 3.15);
+  playerGlowGroup.add(playerTailRoadWash);
   playerGlowGroup.visible = false;
 
   const effects = drivingEffects(renderer,scene,camera);
@@ -1312,7 +1325,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       playerLightbar.position.set(0, size.height - .05, -.05);
       animateLightbar(playerLightbar, now);
     }
-    playerGlowGroup.visible = isMobileDevice && (quality === 'High' || quality === 'Ultra') && mode !== 0;
+    playerGlowGroup.visible = mode !== 0;
     for (const object of car.exterior.children) {
       object.visible=object===model.body || (object===liftJets && (flight.active || flight.height>.15)) || (object===playerLightbar && playerLightbar.visible) || (object===playerGlowGroup && playerGlowGroup.visible);
     }
@@ -1392,13 +1405,23 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     }
     if (playerGlowGroup.visible) {
       const halfW = size.width * .34, halfL = size.length * .505, headH = size.height * .42;
+      const tailActive = headlights > 0 || daylight < .65 || usedBrake;
+      const tailNight = 1 - daylight * .65;
+      const brakeBoost = usedBrake ? 1.38 : 1;
       headGlowMat.opacity = headlights > 0 ? (.55 + headlights * .22) * (1 - daylight * .62) : 0;
-      tailPlayerGlowMat.opacity = .52 + .40 * (1 - daylight);
+      tailPlayerGlowMat.opacity = tailActive ? (.58 + .38 * (1 - daylight)) * (usedBrake ? 1.15 : 1) : .12;
+      tailLensMat.color.setHex(usedBrake ? 0xff4254 : tailActive ? 0xff1e32 : 0x551018);
+      tailRoadWashMat.opacity = tailActive ? (.24 + .34 * (1 - daylight)) * (usedBrake ? 1.35 : 1) : 0;
+      playerTailRoadWash.visible = tailActive && tailNight > .25;
+      playerTailRoadWash.position.set(0, .035, halfL + 1.05);
       for (let i = 0; i < 2; i++) {
         const s = i === 0 ? -1 : 1;
         playerHeadGlows[i].visible = headlights > 0;
         playerHeadGlows[i].position.set(s * halfW, headH, -halfL);
-        playerTailGlows[i].position.set(s * halfW, headH + .05, halfL);
+        playerTailLenses[i].position.set(s * halfW, headH + .05, halfL - .015);
+        playerTailGlows[i].visible = tailActive;
+        playerTailGlows[i].position.set(s * halfW, headH + .05, halfL + .01);
+        playerTailGlows[i].scale.set(.98 * brakeBoost, .70 * brakeBoost, 1);
       }
     }
     const acceleration = dt > 0 ? (Math.abs(speed)-Math.abs(previous.speed))/dt : 0;
