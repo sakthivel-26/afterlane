@@ -15,7 +15,7 @@ export function bindTouchWheel(wheel) {
   }
 
   wheel.addEventListener('pointerdown',event=>{
-    if (gesture || event.button!==0) return;
+    if (gesture || (event.pointerType==='mouse' && event.button!==0)) return;
     event.preventDefault();
     const box = wheel.getBoundingClientRect();
     const x = box.left+box.width/2, y = box.top+box.height/2;
@@ -149,7 +149,7 @@ export function bindTouchGear(root,selectGear,toggleMode) {
 
   mode.addEventListener('click',toggleMode);
   knob.addEventListener('pointerdown',event=>{
-    if (!layout || automatic || drag || event.button!==0) return;
+    if (!layout || automatic || drag || (event.pointerType==='mouse' && event.button!==0)) return;
     event.preventDefault();
     const origin = layout.slots.get(gear) ?? layout.slots.get(0);
     const bounds = gate.getBoundingClientRect();

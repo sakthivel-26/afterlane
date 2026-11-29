@@ -16,6 +16,7 @@
   align-items:end;
   gap:10px;
   pointer-events:none;
+  touch-action:none;
 }
 
 .touch-steering, .touch-actions, .touch-pedals, .touch-extras {

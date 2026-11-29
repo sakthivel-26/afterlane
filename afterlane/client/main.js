@@ -274,7 +274,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const lamps = group(rig);
   const beams = [];
   for (const side of [-1, 1]) {
-    const beam = new T.SpotLight(0xffe1ba, isAndroidApp ? 460 : 740, isAndroidApp ? 65 : 95, .28, .62, 1.08);
+    const beam = new T.SpotLight(0xffe1ba, isAndroidApp ? 680 : 980, isAndroidApp ? 115 : 155, .44, .72, 1.02);
     beam.position.set(side*.67,.83,-2.22);
     beam.target.position.set(side*.85, .05, -29);
     lamps.add(beam, beam.target);
@@ -931,9 +931,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   }
   for (const button of document.querySelectorAll('[data-drive]')) {
     button.addEventListener('pointerdown', event => {
-      if (!playing || event.button!==0) return;
+      if (!playing || (event.pointerType==='mouse' && event.button!==0)) return;
       event.preventDefault();
-      button.setPointerCapture(event.pointerId);
+      try { button.setPointerCapture(event.pointerId); } catch {}
       drivingPointers.set(event.pointerId,button);
       button.setAttribute('data-held','');
       rollWithArrow(button.dataset.drive);
@@ -1045,7 +1045,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     : { Low: 6, Medium: 4, High: 2, Ultra: 2 };
   const STEP_DOWN_TIER = { Ultra: 'High', High: 'Medium', Medium: 'Low' };
   const WEATHER_WET = { Clear: 0, 'Light rain': .42, 'Heavy rain': .78, Thunderstorm: 1, Snow: 0 };
-  const BEAM_INTENSITY = [0, 740, 1520];
+  const BEAM_INTENSITY = [0, 980, 2100];
   let currentDpr = 1, maxTierDpr = isMobileDevice ? 1.25 : 2.35, activeShadowSize = 0;
   let lastRenderAt = 0, emaFrameMs = 16.67, emaWorkMs = 10, autoQualityStepDown = false;
   let thermalHighSince = 0, thermalCooldownUntil = 0;
@@ -1380,15 +1380,15 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     scene.fog.density = Math.max(isMobileDevice ? .0034 : .0024, .0066+wet*.0034+(snowy ? .0026 : 0)-daylight*(isMobileDevice ? .0032 : .0042));
     ambient.color.copy(nightSky).lerp(sunSky, sunBlend);
     ambient.groundColor.copy(nightGround).lerp(sunGround, sunBlend);
-    ambient.intensity = .008+neighborhoodLight*.22+daylight*1.05;
-    scene.environmentIntensity = .006+neighborhoodLight*.07+daylight*.34;
+    ambient.intensity = .038+neighborhoodLight*.20+daylight*1.02;
+    scene.environmentIntensity = .024+neighborhoodLight*.06+daylight*.32;
     key.color.copy(nightKeyColor).lerp(sunColor, sunBlend);
-    key.intensity = .004+neighborhoodLight*.08+daylight*(1.78-wet*.75);
-    moon.intensity = (.012+neighborhoodLight*.18)*(1-wet*.85)*(1-daylight)+flash*4.5;
+    key.intensity = .016+neighborhoodLight*.07+daylight*(1.76-wet*.75);
+    moon.intensity = (.055+neighborhoodLight*.15)*(1-wet*.85)*(1-daylight)+flash*4.5;
     renderer.toneMappingExposure = 1 - daylight*.16;
     for (const beam of beams) {
       beam.intensity = BEAM_INTENSITY[headlights]*beamGlare*(1-daylight*.82);
-      beam.target.position.z = headlights === 2 ? -46 : -29;
+      beam.target.position.z = headlights === 2 ? -68 : -38;
     }
     if (playerGlowGroup.visible) {
       const halfW = size.width * .34, halfL = size.length * .505, headH = size.height * .42;
