@@ -621,12 +621,27 @@ function batchStaticGlbMeshes(root) {
     buckets.get(mat).push(node);
   });
   const relMatrix = new T.Matrix4();
+  const toFloat32Attribute = attr => {
+    if (attr.array instanceof Float32Array && !attr.normalized) return attr;
+    const arr = new Float32Array(attr.count * attr.itemSize);
+    for (let i = 0; i < attr.count; i++) {
+      const base = i * attr.itemSize;
+      arr[base] = attr.getX(i);
+      if (attr.itemSize >= 2) arr[base + 1] = attr.getY(i);
+      if (attr.itemSize >= 3) arr[base + 2] = attr.getZ(i);
+    }
+    return new T.BufferAttribute(arr, attr.itemSize);
+  };
   for (const [mat, list] of buckets) {
     if (list.length < 2) continue;
     const raw = [];
     for (const node of list) {
       relMatrix.multiplyMatrices(rootInv, node.matrixWorld);
       let g = node.geometry.index ? node.geometry.toNonIndexed() : node.geometry.clone();
+      for (const attrName of ['position', 'normal', 'uv']) {
+        const attr = g.attributes[attrName];
+        if (attr) g.setAttribute(attrName, toFloat32Attribute(attr));
+      }
       g.applyMatrix4(relMatrix);
       raw.push(g);
     }
@@ -634,26 +649,6 @@ function batchStaticGlbMeshes(root) {
       name === 'position' || name === 'normal' || name === 'uv'
     );
     const keepAttrs = commonAttrs.filter(attr => raw.every(g => Boolean(g.attributes[attr])));
-    for (const attrName of keepAttrs) {
-      const first = raw[0].attributes[attrName];
-      const uniform = raw.every(g => {
-        const a = g.attributes[attrName];
-        return a.array.constructor === first.array.constructor && a.normalized === first.normalized;
-      });
-      if (uniform) continue;
-      for (const g of raw) {
-        const a = g.attributes[attrName];
-        if (a.array instanceof Float32Array && !a.normalized) continue;
-        const arr = new Float32Array(a.count * a.itemSize);
-        for (let i = 0; i < a.count; i++) {
-          const base = i * a.itemSize;
-          arr[base] = a.getX(i);
-          if (a.itemSize >= 2) arr[base + 1] = a.getY(i);
-          if (a.itemSize >= 3) arr[base + 2] = a.getZ(i);
-        }
-        g.setAttribute(attrName, new T.BufferAttribute(arr, a.itemSize));
-      }
-    }
     const normalized = raw.map(g => {
       for (const attr of Object.keys(g.attributes)) {
         if (!keepAttrs.includes(attr)) g.deleteAttribute(attr);

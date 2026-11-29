@@ -107,6 +107,40 @@ test('prepareVehicleModel repairs inverted indexed and non-indexed winding witho
   assert.equal(afterValid.agree, afterValid.tris);
 });
 
+test('prepareVehicleModel dequantizes Int16 positions before batching static GLB meshes', () => {
+  const origDocDesc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: {} });
+  try {
+    const sharedMat = new T.MeshStandardMaterial({ color: 0xffffff });
+    const makeQuantizedBox = offsetZ => {
+      const geom = new T.BoxGeometry(1.6, 1.0, 4.0);
+      const pos = geom.attributes.position;
+      const quantized = new Int16Array(pos.count * 3);
+      for (let i = 0; i < pos.count; i++) {
+        quantized[i * 3] = Math.round(pos.getX(i) * 100);
+        quantized[i * 3 + 1] = Math.round((pos.getY(i) + 0.5) * 100);
+        quantized[i * 3 + 2] = Math.round((pos.getZ(i) + offsetZ) * 100);
+      }
+      geom.setAttribute('position', new T.BufferAttribute(quantized, 3));
+      const mesh = new T.Mesh(geom, sharedMat);
+      mesh.scale.setScalar(0.01);
+      return mesh;
+    };
+
+    const root = new T.Group();
+    root.add(makeQuantizedBox(-0.2), makeQuantizedBox(0.2));
+    const rigged = prepareVehicleModel(root, { type: 'Sports car', style: 'BMW M4', asset: 'demo-quantized' });
+    assert.ok(rigged);
+    const box = new T.Box3().setFromObject(rigged);
+    const size = box.getSize(new T.Vector3());
+    assert.ok(size.z > 4.3, `expected scaled length > 4.3m, got ${size.z}`);
+    assert.ok(box.min.y >= -0.05 && box.min.y <= 0.05, `expected minY near 0, got ${box.min.y}`);
+  } finally {
+    if (origDocDesc) Object.defineProperty(globalThis, 'document', origDocDesc);
+    else delete globalThis.document;
+  }
+});
+
 test('model-cache enforces online version match even without revision and falls back to cache offline', async () => {
   const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
   const origFetch = globalThis.fetch;
