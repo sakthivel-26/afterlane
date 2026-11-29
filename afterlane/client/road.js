@@ -52,13 +52,14 @@ function enableRoadWaterReflection(material) {
       }
       float roadPuddle(vec2 p){
         float n = 0.62*roadNoise(p*0.095) + 0.38*roadNoise(p*0.24 + 4.7);
-        return smoothstep(0.32, 0.72, n);
+        return smoothstep(0.38, 0.85, n) * 0.55;
       }\n` + shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
       vec2 wetCoord = vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin);
       float wetPuddle = roadPuddle(wetCoord) * uRoadWet;
-      roughnessFactor = mix(roughnessFactor, 0.045, wetPuddle);`,
+      float wetMirror = 0.25 + 0.75 * clamp(uSkyGlow + uDaylight, 0.0, 1.0);
+      roughnessFactor = mix(roughnessFactor, 0.26, wetPuddle * wetMirror);`,
     ).replace(
       '#include <color_fragment>',
       `#include <color_fragment>
@@ -70,7 +71,7 @@ function enableRoadWaterReflection(material) {
         vec3 viewDir = normalize(vViewPosition);
         float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.2);
         float lampBand = pow(max(0.0, cos((vRoadWorld.z - uRoadOrigin) * 0.1745)), 7.0) * smoothstep(1.5, 7.2, abs(vRoadWorld.x));
-        vec3 skyRefl = mix(vec3(0.035, 0.065, 0.115) * (0.15 + 0.85 * uSkyGlow), vec3(0.32, 0.42, 0.52), uDaylight);
+        vec3 skyRefl = mix(vec3(0.008, 0.014, 0.024) * uSkyGlow, vec3(0.24, 0.32, 0.42), uDaylight);
         vec3 cityRefl = vec3(1.0, 0.65, 0.32) * (0.16 + 0.68 * lampBand) * uSkyGlow * (1.0 - 0.65 * uDaylight);
         float sheen = roadPuddle(vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin)) * uRoadWet;
         reflectedLight.indirectSpecular += (skyRefl + cityRefl) * sheen * (0.22 + 0.92 * fresnel);

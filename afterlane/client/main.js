@@ -145,11 +145,11 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   scene.environmentIntensity = .42;
   studioEnv.dispose();
   pmrem.dispose();
-  const forestFog = new T.Color(0x05080f), townFog = new T.Color(0x0b121b);
+  const forestFog = new T.Color(0x020306), townFog = new T.Color(0x0b121b);
   const dayFog = new T.Color(0xc2dcf2), snowFog = new T.Color(0xb1bfcd);
-  const nightSky = new T.Color(0x283a5c), sunSky = new T.Color(0xdcf0ff);
-  const nightGround = new T.Color(0x161418), sunGround = new T.Color(0xc6a982);
-  const nightKeyColor = new T.Color(0x6379a3), sunColor = new T.Color(0xfff1cc);
+  const nightSky = new T.Color(0x0e1626), sunSky = new T.Color(0xdcf0ff);
+  const nightGround = new T.Color(0x09080b), sunGround = new T.Color(0xc6a982);
+  const nightKeyColor = new T.Color(0x45587c), sunColor = new T.Color(0xfff1cc);
   scene.fog = new T.FogExp2(dayFog, isAndroidApp ? .006 : .004);
   const ambient = new T.HemisphereLight(0xc6d7fc, 0x79624b, .9);
   scene.add(ambient);
@@ -1380,12 +1380,12 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     scene.fog.density = Math.max(isMobileDevice ? .0034 : .0024, .0066+wet*.0034+(snowy ? .0026 : 0)-daylight*(isMobileDevice ? .0032 : .0042));
     ambient.color.copy(nightSky).lerp(sunSky, sunBlend);
     ambient.groundColor.copy(nightGround).lerp(sunGround, sunBlend);
-    ambient.intensity = .038+neighborhoodLight*.20+daylight*1.02;
-    scene.environmentIntensity = .024+neighborhoodLight*.06+daylight*.32;
+    ambient.intensity = .016+neighborhoodLight*.20+daylight*1.04;
+    scene.environmentIntensity = .004+neighborhoodLight*.04+daylight*.34;
     key.color.copy(nightKeyColor).lerp(sunColor, sunBlend);
-    key.intensity = .016+neighborhoodLight*.07+daylight*(1.76-wet*.75);
-    moon.intensity = (.055+neighborhoodLight*.15)*(1-wet*.85)*(1-daylight)+flash*4.5;
-    renderer.toneMappingExposure = 1 - daylight*.16;
+    key.intensity = .006+neighborhoodLight*.07+daylight*(1.76-wet*.75);
+    moon.intensity = (.022+neighborhoodLight*.15)*(1-wet*.85)*(1-daylight)+flash*4.5;
+    renderer.toneMappingExposure = .72+neighborhoodLight*.12+daylight*.14;
     for (const beam of beams) {
       beam.intensity = BEAM_INTENSITY[headlights]*beamGlare*(1-daylight*.82);
       beam.target.position.z = headlights === 2 ? -68 : -38;
