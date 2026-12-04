@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Afterlane",
+        "supportEmail": "sakthivelvenket26@gmail.com",
+        "authorizedRedirectUris": [
+          "https://afterlane-6a533.firebaseapp.com/__/auth/handler",
+          "https://afterlane.vercel.app/__/auth/handler",
+          "http://localhost"
+        ]
+      }
+    }
+  }
+}

@@ -448,7 +448,9 @@ test('route cycles through 3km lit City, 5km dark Forest, 3km Bridge, 10km Deser
 });
 
 test('buildFirebaseConfig parses JSON or individual env vars and keeps Guest/Account saves isolated', () => {
-  assert.deepEqual(buildFirebaseConfig({}), { configured: false, config: null });
+  assert.equal(buildFirebaseConfig({}).configured, true);
+  assert.equal(buildFirebaseConfig({}).config.projectId, 'afterlane-6a533');
+  assert.deepEqual(buildFirebaseConfig({ FIREBASE_DISABLED: '1' }), { configured: false, config: null });
   const parsed = buildFirebaseConfig({
     FIREBASE_CONFIG_JSON: JSON.stringify({
       apiKey: 'AIzaTestKey',

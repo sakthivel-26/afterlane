@@ -109,7 +109,17 @@ export function buildMultiplayerConfig(env = process.env, { isStatic = false } =
   return { defaultServer, servers };
 }
 
-/** Build public Firebase Web SDK configuration from environment variables. */
+const DEFAULT_FIREBASE_CONFIG = {
+  apiKey: 'AIzaSyAAqLRuhEgkeDY3WPOTOBhC3Q6UYIMNvF4',
+  authDomain: 'afterlane-6a533.firebaseapp.com',
+  projectId: 'afterlane-6a533',
+  storageBucket: 'afterlane-6a533.firebasestorage.app',
+  messagingSenderId: '615777235645',
+  appId: '1:615777235645:web:b2c00a3cb00bf904dc3dd4',
+  measurementId: 'G-CZVQXCPYJF',
+};
+
+/** Build public Firebase Web SDK configuration from environment variables or default registered Web app. */
 export function buildFirebaseConfig(env = process.env) {
   let raw = null;
   if (env.FIREBASE_CONFIG_JSON) {
@@ -118,13 +128,21 @@ export function buildFirebaseConfig(env = process.env) {
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) raw = parsed;
     } catch { /* Ignore malformed FIREBASE_CONFIG_JSON. */ }
   }
+  const hasExplicit = Boolean(
+    raw || env.FIREBASE_API_KEY || env.FIREBASE_AUTH_DOMAIN || env.FIREBASE_PROJECT_ID || env.FIREBASE_APP_ID,
+  );
+  if (env.FIREBASE_DISABLED === '1') return { configured: false, config: null };
+  const base = hasExplicit ? {} : DEFAULT_FIREBASE_CONFIG;
   const config = {
-    apiKey: String(raw?.apiKey || env.FIREBASE_API_KEY || '').trim(),
-    authDomain: String(raw?.authDomain || env.FIREBASE_AUTH_DOMAIN || '').trim(),
-    projectId: String(raw?.projectId || env.FIREBASE_PROJECT_ID || '').trim(),
-    storageBucket: String(raw?.storageBucket || env.FIREBASE_STORAGE_BUCKET || '').trim(),
-    messagingSenderId: String(raw?.messagingSenderId || env.FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-    appId: String(raw?.appId || env.FIREBASE_APP_ID || '').trim(),
+    apiKey: String(raw?.apiKey || env.FIREBASE_API_KEY || base.apiKey || '').trim(),
+    authDomain: String(raw?.authDomain || env.FIREBASE_AUTH_DOMAIN || base.authDomain || '').trim(),
+    projectId: String(raw?.projectId || env.FIREBASE_PROJECT_ID || base.projectId || '').trim(),
+    storageBucket: String(raw?.storageBucket || env.FIREBASE_STORAGE_BUCKET || base.storageBucket || '').trim(),
+    messagingSenderId: String(raw?.messagingSenderId || env.FIREBASE_MESSAGING_SENDER_ID || base.messagingSenderId || '').trim(),
+    appId: String(raw?.appId || env.FIREBASE_APP_ID || base.appId || '').trim(),
+    ...(raw?.measurementId || env.FIREBASE_MEASUREMENT_ID || base.measurementId
+      ? { measurementId: String(raw?.measurementId || env.FIREBASE_MEASUREMENT_ID || base.measurementId).trim() }
+      : {}),
   };
   const configured = Boolean(config.apiKey && config.authDomain && config.projectId && config.appId);
   return {

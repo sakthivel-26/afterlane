@@ -1,0 +1,138 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: players
+    // Document ID: {userId} (must match request.auth.uid)
+    // Fields:
+    //   - balance: number (required, >= 0, <= 1000000000) - player currency points
+    //   - owned: list<int> (required, size 1..60) - unlocked vehicle indices
+    //   - selected: int (required, >= 0, < 60) - equipped vehicle index
+    //   - traffic: number (optional, 0..40) - traffic vehicle density setting
+    //   - trafficBoosted: bool (optional) - traffic migration flag
+    //   - weather: string (optional, size <= 40) - weather/time preset
+    //   - wipers: string (optional, size <= 20) - wiper mode
+    //   - cabinLight: string (optional, size <= 10) - cabin light setting
+    //   - cigarette: string (optional, size <= 10) - driver cigarette setting
+    //   - transmission: string (optional, size <= 20) - Automatic or Manual
+    //   - steering: string (optional, size <= 20) - Touch or Tilt
+    //   - controllerStyle: string (optional, size <= 20) - Wheel or Arrows
+    //   - steeringSensitivity: number (optional, 50..200)
+    //   - controlsOpacity: number (optional, 20..100)
+    //   - controllerLayout: map (optional, size <= 6) - custom touch control positions
+    //   - chaseDistance: number (optional, 3..15)
+    //   - chaseHeight: number (optional, 1..10)
+    //   - chaseAngle: number (optional, -90..90)
+    //   - driveSide: string (optional, size <= 30) - Right-hand drive or Left-hand drive
+    //   - quality: string (optional, size <= 20) - Low/Medium/High/Ultra
+    //   - audio: string (optional, size <= 20) - On/Muted
+    //   - missionUnlocked: int (required, 1..50) - highest unlocked mission number
+    //   - missionCompleted: map (required, size <= 60) - completed mission flags
+    //   - bmwM4Bought: bool (optional) - purchased BMW M4 flag
+    //   - soloRun: map | null (optional, <= 12 keys) - saved solo free-play snapshot
+    //   - email: string (optional, size <= 254) - must match auth token email when present
+    //   - updatedAt: number (required, >= 0) - client epoch milliseconds
+    //
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalRange(data, field, minVal, maxVal) {
+      return !(field in data) || (data[field] is number && data[field] >= minVal && data[field] <= maxVal);
+    }
+
+    function isValidOwnedList(list) {
+      return list is list && list.size() >= 1 && list.size() <= 60;
+    }
+
+    function isValidEmailClaim(data) {
+      return !('email' in data) || (
+        data.email is string &&
+        data.email.size() <= 254 &&
+        (data.email == '' || !('email' in request.auth.token) || data.email == request.auth.token.email)
+      );
+    }
+
+    function isValidSoloRun(data) {
+      return !('soloRun' in data) || data.soloRun == null || (
+        data.soloRun is map && data.soloRun.keys().size() <= 12
+      );
+    }
+
+    function isValidPlayerProfile(data) {
+      return hasOnlyAllowedFields([
+        'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
+        'weather', 'wipers', 'cabinLight', 'cigarette', 'transmission',
+        'steering', 'controllerStyle', 'steeringSensitivity', 'controlsOpacity',
+        'controllerLayout', 'chaseDistance', 'chaseHeight', 'chaseAngle',
+        'driveSide', 'quality', 'audio', 'missionUnlocked', 'missionCompleted',
+        'bmwM4Bought', 'soloRun', 'email', 'updatedAt'
+      ]) &&
+      hasRequiredFields(['balance', 'owned', 'selected', 'missionUnlocked', 'missionCompleted', 'updatedAt']) &&
+      data.balance is number && data.balance >= 0 && data.balance <= 1000000000 &&
+      isValidOwnedList(data.owned) &&
+      data.selected is int && data.selected >= 0 && data.selected < 60 &&
+      data.missionUnlocked is int && data.missionUnlocked >= 1 && data.missionUnlocked <= 50 &&
+      data.missionCompleted is map && data.missionCompleted.keys().size() <= 60 &&
+      data.updatedAt is number && data.updatedAt >= 0 &&
+      isOptionalRange(data, 'traffic', 0, 40) &&
+      isOptionalBool(data, 'trafficBoosted') &&
+      isOptionalString(data, 'weather', 40) &&
+      isOptionalString(data, 'wipers', 20) &&
+      isOptionalString(data, 'cabinLight', 10) &&
+      isOptionalString(data, 'cigarette', 10) &&
+      isOptionalString(data, 'transmission', 20) &&
+      isOptionalString(data, 'steering', 20) &&
+      isOptionalString(data, 'controllerStyle', 20) &&
+      isOptionalRange(data, 'steeringSensitivity', 50, 200) &&
+      isOptionalRange(data, 'controlsOpacity', 20, 100) &&
+      (!('controllerLayout' in data) || (data.controllerLayout is map && data.controllerLayout.keys().size() <= 6)) &&
+      isOptionalRange(data, 'chaseDistance', 3, 15) &&
+      isOptionalRange(data, 'chaseHeight', 1, 10) &&
+      isOptionalRange(data, 'chaseAngle', -90, 90) &&
+      isOptionalString(data, 'driveSide', 30) &&
+      isOptionalString(data, 'quality', 20) &&
+      isOptionalString(data, 'audio', 20) &&
+      isOptionalBool(data, 'bmwM4Bought') &&
+      isValidSoloRun(data) &&
+      isValidEmailClaim(data);
+    }
+
+    match /players/{userId} {
+      // Strictly owner-only read/write to prevent any cross-user PII or save leaks.
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidPlayerProfile(request.resource.data);
+      allow update: if isOwner(userId) && isValidPlayerProfile(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
