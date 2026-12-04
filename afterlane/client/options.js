@@ -3,8 +3,9 @@ import { vehicles } from './vehicle-specs.js';
 import { openGarage } from './garage.js';
 import { normalizeChaseControls } from './chase-camera.js';
 import { applyControllerLayout, createLayoutEditor, defaultControllerLayout, normalizeControllerLayout } from './touch-layout.js';
+import { accountProfileKey, GUEST_PROFILE_KEY } from './profile-sync.js';
 
-const key = 'afterlane-profile-v2';
+const key = GUEST_PROFILE_KEY;
 const idbName = 'afterlane-mobile-storage';
 const idbStore = 'profile';
 const starterVehicleIndex = 11; // Classic Mini
@@ -52,9 +53,9 @@ function idbGet() {
   })).catch(() => null);
 }
 
-function storedProfile() {
+function storedProfile(storageKey = key) {
   try {
-    const saved=JSON.parse(localStorage.getItem(key));
+    const saved=JSON.parse(localStorage.getItem(storageKey));
     return saved && typeof saved==='object' && !Array.isArray(saved) ? saved : {};
   } catch { return {}; }
 }
@@ -68,8 +69,11 @@ export async function hydrateMobileStorage() {
 }
 
 export function buildOptions(pause, trafficChanged, garageActions) {
-  const hasLocal = Boolean(localStorage.getItem(key));
-  const savedProfile = storedProfile();
+  let activeStorageKey = key;
+  let activeUid = null;
+  let onCloudSave = null;
+  const hasLocal = Boolean(localStorage.getItem(activeStorageKey));
+  const savedProfile = storedProfile(activeStorageKey);
   const settings = {...defaults,...savedProfile};
   const applyNormalized = source => {
     if (!Number.isFinite(settings.balance)) settings.balance=0;
@@ -94,13 +98,14 @@ export function buildOptions(pause, trafficChanged, garageActions) {
     const baseOwned = savedOwned.filter(index => index !== 0 || unlockedM4 || settings.bmwM4Bought);
     settings.owned = [...new Set([starterVehicleIndex, ...(unlockedM4 ? [0] : []), ...baseOwned])];
     if (!settings.owned.includes(settings.selected)) settings.selected = starterVehicleIndex;
+    if (!Number.isFinite(settings.updatedAt)) settings.updatedAt = 0;
   };
   applyNormalized(savedProfile);
   let lastSaved = JSON.parse(JSON.stringify(settings));
   if (hasLocal) idbPut(lastSaved);
   else {
     void idbGet().then(backup => {
-      if (!backup || localStorage.getItem(key)) return;
+      if (activeUid || !backup || localStorage.getItem(key)) return;
       Object.assign(settings, defaults, backup);
       applyNormalized(backup);
       try { localStorage.setItem(key, JSON.stringify(settings)); } catch {}
@@ -110,17 +115,47 @@ export function buildOptions(pause, trafficChanged, garageActions) {
   }
   function save() {
     try {
-      const latest = storedProfile();
+      settings.updatedAt = Date.now();
+      const latest = storedProfile(activeStorageKey);
       const changed = {...latest};
       for (const [field,value] of Object.entries(settings)) {
         if (!(field in latest) || JSON.stringify(value)!==JSON.stringify(lastSaved[field])) changed[field]=value;
       }
       if (Number.isFinite(latest.balance)) changed.balance=latest.balance+settings.balance-lastSaved.balance;
-      localStorage.setItem(key,JSON.stringify(changed));
-      idbPut(changed);
+      changed.updatedAt = settings.updatedAt;
+      localStorage.setItem(activeStorageKey,JSON.stringify(changed));
+      if (!activeUid) idbPut(changed);
       settings.balance=changed.balance;
       lastSaved=JSON.parse(JSON.stringify(settings));
+      if (activeUid && onCloudSave) onCloudSave(JSON.parse(JSON.stringify(settings)));
     } catch { /* Current session still works. */ }
+  }
+  function setAccountScope(uid, externalProfile, cloudCallback = null) {
+    const nextUid = uid || null;
+    if (!nextUid && !activeUid && !externalProfile) {
+      onCloudSave = null;
+      return exportProfile();
+    }
+    activeUid = nextUid;
+    activeStorageKey = activeUid ? accountProfileKey(activeUid) : key;
+    onCloudSave = activeUid ? cloudCallback : null;
+    const localScoped = storedProfile(activeStorageKey);
+    const source = externalProfile && typeof externalProfile === 'object' ? externalProfile : localScoped;
+    for (const k of Object.keys(settings)) delete settings[k];
+    Object.assign(settings, defaults, source);
+    applyNormalized(source);
+    if (!settings.updatedAt) settings.updatedAt = Date.now();
+    try { localStorage.setItem(activeStorageKey, JSON.stringify(settings)); } catch {}
+    if (!activeUid) idbPut(settings);
+    lastSaved = JSON.parse(JSON.stringify(settings));
+    garageActions?.onHydrate?.();
+    return JSON.parse(JSON.stringify(settings));
+  }
+  function readGuestProfile() {
+    return storedProfile(key);
+  }
+  function exportProfile() {
+    return JSON.parse(JSON.stringify(settings));
   }
 
   const panel = document.querySelector('#panel');
@@ -204,11 +239,12 @@ export function buildOptions(pause, trafficChanged, garageActions) {
   };
   const garagePanel = document.querySelector('#garage-panel');
   const missionDialog = document.querySelector('#mission-dialog');
+  const authDialog = document.querySelector('#auth-dialog');
   document.querySelector('#garage').addEventListener('click',openGarage(settings,{...garageActions,pause,save}));
   document.querySelector('#settings').addEventListener('click', () => open(showSettings));
   document.querySelector('#custom-controls')?.addEventListener('click', () => layoutEditor.open());
   document.querySelector('#close-panel').addEventListener('click', () => panel.close());
-  return {settings,panel, save, openSettings:() => open(showSettings), openController:() => layoutEditor.open(), get editingControls() { return layoutEditor.isOpen; }, get modalOpen() { return panel.open||garagePanel.open||Boolean(missionDialog?.open)||layoutEditor.isOpen; }};
+  return {settings,panel, save, setAccountScope, readGuestProfile, exportProfile, openSettings:() => open(showSettings), openController:() => layoutEditor.open(), get editingControls() { return layoutEditor.isOpen; }, get modalOpen() { return panel.open||garagePanel.open||Boolean(missionDialog?.open)||Boolean(authDialog?.open)||layoutEditor.isOpen; }};
 }
 
 export function buildRain(rig) {

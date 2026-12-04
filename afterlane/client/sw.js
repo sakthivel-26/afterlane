@@ -1,4 +1,4 @@
-const CACHE_NAME = 'afterlane-app-v17';
+const CACHE_NAME = 'afterlane-app-v18';
 
 const FALLBACK_ASSETS = [
   '/',
@@ -54,7 +54,7 @@ function shouldBypass(url, request) {
   if (request.method !== 'GET') return true;
   if (url.origin !== self.location.origin) return true;
   const p = url.pathname;
-  if (p === '/healthz' || p === '/model-versions.json' || p === '/offline-assets.json' || p === '/apk-info.json' || p === '/multiplayer-config.json') return true;
+  if (p === '/healthz' || p === '/model-versions.json' || p === '/offline-assets.json' || p === '/apk-info.json' || p === '/multiplayer-config.json' || p === '/firebase-config.json') return true;
   if (p.endsWith('.apk')) return true;
   if (p.startsWith('/models/')) return true; // Handled by model-cache.js (CacheStorage + IndexedDB).
   if (p.startsWith('/socket.io/') && p !== '/socket.io/socket.io.js') return true;

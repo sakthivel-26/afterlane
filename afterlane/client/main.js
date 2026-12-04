@@ -18,6 +18,7 @@ import { bindChaseOrbit, chasePose } from './chase-camera.js';
 import { buildSuspension } from './suspension.js';
 import { wheelAnimator } from './wheel-motion.js';
 import { loadPlantKit } from './plants.js';
+import { accountProfileKey, AUTH_MODE_KEY, createCloudAuth, formatAuthError, GUEST_PROFILE_KEY, LAST_UID_KEY } from './profile-sync.js';
 import { bindTouchGear, bindTouchWheel } from './touch-controls.js';
 import { readSoloRun } from './solo-run.js';
 import { buildMissionMap, missions } from './missions.js';
@@ -51,7 +52,10 @@ function setLoading(percent, message) {
 
 function initialVehicleIndex() {
   try {
-    const saved = JSON.parse(localStorage.getItem('afterlane-profile-v2'));
+    const isAccount = localStorage.getItem(AUTH_MODE_KEY) === 'firebase';
+    const uid = isAccount ? localStorage.getItem(LAST_UID_KEY) : '';
+    const storageKey = uid ? accountProfileKey(uid) : GUEST_PROFILE_KEY;
+    const saved = JSON.parse(localStorage.getItem(storageKey)) ?? (uid ? JSON.parse(localStorage.getItem(GUEST_PROFILE_KEY)) : null);
     const unlockedM4 = Boolean(saved?.missionCompleted?.[5]);
     if (Number.isInteger(saved?.selected) && vehicles[saved.selected] && (saved.selected !== 0 || unlockedM4 || saved.bmwM4Bought)) {
       return saved.selected;
@@ -371,10 +375,138 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     },
     onHydrate:() => {
       updatePointsHud();
+      if (vehicles[settings.selected]) {
+        const vehicle = vehicles[settings.selected];
+        drawGauges(car.gauges, Math.abs(speed), headlights, rpm, vehicle.electric ? 'EV' : gear, 0, vehicle.speed);
+        requestModel(settings.selected);
+      }
       if (!playing && !activeMission && !rooms.active) restoreSolo();
     }
   });
   const settings = options.settings;
+  const authDialog = document.querySelector('#auth-dialog');
+  const accountLabel = document.querySelector('#account-label');
+  const accountOpenBtn = document.querySelector('#account-open');
+  const menuAccountBtn = document.querySelector('#open-account');
+  const authCloseBtn = document.querySelector('#auth-close');
+  const authSignedIn = document.querySelector('#auth-signed-in');
+  const authSignedOut = document.querySelector('#auth-signed-out');
+  const authUserEmail = document.querySelector('#auth-user-email');
+  const authSyncBadge = document.querySelector('#auth-sync-badge');
+  const authGoogleBtn = document.querySelector('#auth-google');
+  const authEmailForm = document.querySelector('#auth-email-form');
+  const authEmailInput = document.querySelector('#auth-email');
+  const authPasswordInput = document.querySelector('#auth-password');
+  const authSignUpBtn = document.querySelector('#auth-signup-btn');
+  const authResetBtn = document.querySelector('#auth-reset-btn');
+  const authGuestBtn = document.querySelector('#auth-guest-btn');
+  const authSyncNowBtn = document.querySelector('#auth-sync-now');
+  const authImportGuestBtn = document.querySelector('#auth-import-guest');
+  const authSignOutGuestBtn = document.querySelector('#auth-signout-guest');
+  const authFeedback = document.querySelector('#auth-feedback');
+
+  function setAuthBusy(busy) {
+    for (const el of [authGoogleBtn, authSignUpBtn, authResetBtn, authGuestBtn, authSyncNowBtn, authImportGuestBtn, authSignOutGuestBtn, document.querySelector('#auth-signin-btn')]) {
+      if (el) el.disabled = busy;
+    }
+  }
+  function renderAuthState(st) {
+    if (st.user) {
+      const label = st.user.email || st.user.displayName || 'Signed in';
+      if (accountLabel) accountLabel.textContent = st.syncState === 'syncing'
+        ? `${label} · Syncing…`
+        : st.syncState === 'error'
+          ? `${label} · Sync issue`
+          : `${label} · Cloud saved`;
+      if (accountOpenBtn) accountOpenBtn.textContent = 'Account';
+      if (authSignedIn) authSignedIn.hidden = false;
+      if (authSignedOut) authSignedOut.hidden = true;
+      if (authUserEmail) authUserEmail.textContent = label;
+      if (authSyncBadge) {
+        authSyncBadge.textContent = st.syncState === 'syncing' ? 'Syncing…' : st.syncState === 'offline' ? 'Offline cache' : st.syncState === 'error' ? 'Sync error' : 'Cloud synced';
+      }
+    } else {
+      if (accountLabel) accountLabel.textContent = st.configured
+        ? 'Guest · Saved locally on this device'
+        : 'Guest · Local device storage';
+      if (accountOpenBtn) accountOpenBtn.textContent = st.configured ? 'Sign In / Guest' : 'Guest Mode';
+      if (authSignedIn) authSignedIn.hidden = true;
+      if (authSignedOut) authSignedOut.hidden = false;
+      if (authGoogleBtn) authGoogleBtn.disabled = !st.configured && st.ready;
+      if (authFeedback && !st.configured && st.ready && !authFeedback.textContent) {
+        authFeedback.textContent = 'Guest saves work offline right now. Add Firebase Web Config to enable Email & Google cloud backup.';
+      }
+    }
+    if (st.error && authFeedback) authFeedback.textContent = st.error;
+  }
+  const cloudAuth = createCloudAuth({
+    readGuestProfile: () => options.readGuestProfile(),
+    onAccountLoad: (uid, mergedProfile, scheduleSave) => {
+      const applied = options.setAccountScope(uid, mergedProfile, scheduleSave);
+      if (authDialog?.open) authDialog.close();
+      return applied;
+    },
+    onGuestMode: () => {
+      options.setAccountScope(null, null, null);
+    },
+    onStatusChange: renderAuthState,
+  });
+  void cloudAuth.init();
+  function openAuthDialog() {
+    if (playing) setPlaying(false);
+    if (authFeedback) authFeedback.textContent = '';
+    renderAuthState(cloudAuth.state);
+    authDialog?.showModal();
+  }
+  accountOpenBtn?.addEventListener('click', openAuthDialog);
+  menuAccountBtn?.addEventListener('click', openAuthDialog);
+  authCloseBtn?.addEventListener('click', () => authDialog?.close());
+  async function runAuthAction(fn, okMsg = '') {
+    setAuthBusy(true);
+    if (authFeedback) authFeedback.textContent = '';
+    try {
+      await fn();
+      if (okMsg && authFeedback) authFeedback.textContent = okMsg;
+    } catch (err) {
+      if (authFeedback) authFeedback.textContent = formatAuthError(err);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  authGoogleBtn?.addEventListener('click', () => void runAuthAction(() => cloudAuth.signInWithGoogle()));
+  authEmailForm?.addEventListener('submit', e => {
+    e.preventDefault();
+    void runAuthAction(() => cloudAuth.signInWithEmail(authEmailInput?.value, authPasswordInput?.value));
+  });
+  authSignUpBtn?.addEventListener('click', () => {
+    void runAuthAction(() => cloudAuth.signUpWithEmail(authEmailInput?.value, authPasswordInput?.value), 'Account created & synced!');
+  });
+  authResetBtn?.addEventListener('click', () => {
+    void runAuthAction(() => cloudAuth.resetPassword(authEmailInput?.value), 'Password reset email sent.');
+  });
+  authGuestBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      await cloudAuth.continueAsGuest();
+      authDialog?.close();
+      showToast('Guest mode · Saved to this device');
+    });
+  });
+  authSignOutGuestBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      await cloudAuth.continueAsGuest();
+      authDialog?.close();
+      showToast('Switched to Guest local storage');
+    });
+  });
+  authSyncNowBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      const ok = await cloudAuth.syncNow(options.exportProfile());
+      if (ok && authFeedback) authFeedback.textContent = 'Progress backed up to Firebase Cloud.';
+    });
+  });
+  authImportGuestBtn?.addEventListener('click', () => {
+    void runAuthAction(() => cloudAuth.importGuestSave(), 'Guest progress imported to your cloud account.');
+  });
   let lastPointsLabel = '';
   function updatePointsHud() {
     if (!drivePoints) return;
@@ -1334,7 +1466,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     car.cabinLight.intensity = settings.cabinLight === 'On' ? 2.4 : 0;
     const side = settings.driveSide === 'Left-hand drive' ? -1 : 1;
     if (mode === 0) car.pose(side,now,dt,gear,settings.transmission === 'Manual',vehicle,
-      Boolean(handbrake) || now<pullBrakeUntil,settings.cigarette==='On' && playing);
+      Boolean(handbrake) || now<pullBrakeUntil,settings.cigarette==='On' && playing,steering,speed);
     rig.updateMatrixWorld(true);
     car.cabin.visible = mode === 0;
     car.exterior.visible = mode !== 0;

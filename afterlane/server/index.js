@@ -6,7 +6,7 @@ import { resolve, sep } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { attachRooms } from './rooms.js';
 import { loadModelAssets } from './model-assets.js';
-import { buildMultiplayerConfig, buildOfflineManifest } from './site-manifest.js';
+import { buildFirebaseConfig, buildMultiplayerConfig, buildOfflineManifest } from './site-manifest.js';
 
 const client = fileURLToPath(new URL('../client/', import.meta.url));
 const vendor = fileURLToPath(new URL('../node_modules/three/', import.meta.url));
@@ -16,6 +16,7 @@ const {versions,footprints} = await loadModelAssets();
 const modelVersions = JSON.stringify(versions);
 const offlineAssets = JSON.stringify(await buildOfflineManifest(client, vendor));
 const multiplayerConfig = JSON.stringify(buildMultiplayerConfig(process.env, { isStatic: false }));
+const firebaseConfig = JSON.stringify(buildFirebaseConfig(process.env));
 
 const server = createServer(async (req, res) => {
   try {
@@ -27,6 +28,10 @@ const server = createServer(async (req, res) => {
     }
     if (path === '/multiplayer-config.json') {
       res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}).end(multiplayerConfig);
+      return;
+    }
+    if (path === '/firebase-config.json') {
+      res.writeHead(200,{'Content-Type':'application/json','Cache-Control':'no-store','Access-Control-Allow-Origin':'*'}).end(firebaseConfig);
       return;
     }
     if (path === '/model-versions.json') {

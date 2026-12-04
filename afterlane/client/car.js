@@ -231,10 +231,113 @@ export function buildCar(rig,driverHand=null,mirrorWidth=256,mirrorHeight=128) {
   box(cabin, rubber, 0, 1.041, -.78, .40, .217, .092);
   const info = display(cabin, 0, 1.041, -.731, .364, .173, 420, 200);
   info.screen.userData.noBatch = true;
+  // Retro 94.7 FM late-night radio bezel & glowing tuner display below center screen
+  box(cabin, rubber, 0, .898, -.744, .31, .084, .055);
+  const radioDisplay = display(cabin, 0, .898, -.715, .265, .056, 260, 56);
+  radioDisplay.screen.userData.noBatch = true;
+  {
+    const { ctx: rctx, texture: rtex } = radioDisplay;
+    rctx.fillStyle = '#0c1318'; rctx.fillRect(0, 0, 260, 56);
+    rctx.strokeStyle = '#334856'; rctx.lineWidth = 2; rctx.strokeRect(2, 2, 256, 52);
+    rctx.fillStyle = '#7de6ff'; rctx.font = 'bold 26px monospace';
+    rctx.fillText('94.7 FM', 14, 34);
+    rctx.fillStyle = '#ffc176'; rctx.font = '600 11px system-ui';
+    rctx.fillText('LATE NIGHT', 14, 48);
+    const bars = [12, 22, 16, 28, 19, 25, 14, 21];
+    for (let i = 0; i < bars.length; i++) {
+      rctx.fillStyle = i % 2 ? '#7de6ff' : '#9df3be';
+      rctx.fillRect(154 + i * 11, 44 - bars[i], 7, bars[i]);
+    }
+    rtex.needsUpdate = true;
+  }
   for (const x of [-.68, -.42, -.20, .79]) {
     box(cabin, rubber, x, .933, -.749, .17, .057, .012);
     for (let i = 0; i < 4; i++) box(cabin, alloy, x, .914 + i*.012, -.741, .15, .0025, .003);
   }
+
+  // Overhead roof sun visors + tucked receipt/card + dome light console
+  const visorMat = surface(0x2e3136, .92);
+  const cardMat = luminous(0xe8dfc8);
+  for (const s of [-1, 1]) {
+    const visor = box(cabin, visorMat, s * .46, 1.565, -.57, .44, .018, .16);
+    visor.rotation.x = .28;
+  }
+  const visorCard = box(cabin, cardMat, .46, 1.525, -.60, .092, .004, .125);
+  visorCard.userData.noBatch = true;
+  visorCard.rotation.set(.38, 0, -.08);
+  box(cabin, rubber, 0, 1.588, -.39, .19, .024, .13);
+  box(cabin, luminous(0xffd29d), 0, 1.574, -.39, .095, .006, .048);
+
+  // Hanging rearview mirror keychain & fuzzy dice (sways with steering/speed)
+  const mirrorCharm = group(cabin, 0, 1.412, -.828);
+  mirrorCharm.userData.noBatch = true;
+  box(mirrorCharm, rubber, 0, -.042, 0, .004, .084, .004);
+  const diceRed = surface(0xb82432, .85);
+  const diceCream = surface(0xebe2ce, .85);
+  const dicePip = surface(0x17181c, .7);
+  const die1 = box(mirrorCharm, diceRed, -.020, -.092, .008, .031, .031, .031);
+  die1.rotation.set(.18, .35, -.12);
+  box(die1, diceCream, 0, 0, .016, .007, .007, .002);
+  const die2 = box(mirrorCharm, diceCream, .021, -.112, -.005, .029, .029, .029);
+  die2.rotation.set(-.22, -.4, .16);
+  box(die2, dicePip, -.007, .006, .015, .005, .005, .002);
+  box(die2, dicePip, .007, -.006, .015, .005, .005, .002);
+  // Metallic star/tag keychain hanging beside the dice
+  const charmTag = box(mirrorCharm, luminous(0xffc176), 0, -.128, .018, .020, .034, .005);
+  charmTag.rotation.y = .25;
+
+  // Center console cupholder mug + spare keys resting near the shifter
+  const cupSleeve = surface(0x9b6d43, .9);
+  const cupBody = surface(0xe4dac8, .65);
+  const consoleCup = group(cabin, 0, .802, -.05);
+  mesh(consoleCup, new T.CylinderGeometry(.037, .029, .095, 16), cupBody, 0, .048, 0);
+  mesh(consoleCup, new T.CylinderGeometry(.039, .035, .045, 16), cupSleeve, 0, .050, 0);
+  mesh(consoleCup, new T.CylinderGeometry(.039, .039, .014, 16), rubber, 0, .100, 0);
+  mesh(cabin, new T.TorusGeometry(.016, .0025, 8, 18), alloy, -.055, .804, -.41).rotation.x = Math.PI / 2;
+  box(cabin, alloy, -.055, .803, -.382, .008, .003, .036).rotation.y = .28;
+  box(cabin, rubber, -.038, .805, -.428, .022, .008, .036).rotation.y = -.35;
+
+  // Passenger dashboard clutter (teddy bear mascot, coffee cup, late-night cans, sticky note)
+  const passengerDash = group(cabin, -.46, 1.076, -.92);
+  const teddyFur = surface(0x8e5d3b, .92);
+  const teddyCream = surface(0xe5cdb0, .9);
+  const teddyScarf = surface(0xb82c3a, .88);
+  const teddyBody = group(passengerDash, .13, 0, -.02);
+  teddyBody.rotation.y = .32;
+  mesh(teddyBody, new T.SphereGeometry(.044, 14, 12), teddyFur, 0, .046, 0).scale.set(1, 1.12, .92);
+  mesh(teddyBody, new T.SphereGeometry(.030, 12, 10), teddyCream, 0, .046, .022).scale.set(.9, 1, .6);
+  mesh(teddyBody, new T.SphereGeometry(.018, 10, 8), teddyFur, -.040, .052, .012);
+  mesh(teddyBody, new T.SphereGeometry(.018, 10, 8), teddyFur, .040, .052, .012);
+  mesh(teddyBody, new T.SphereGeometry(.021, 10, 8), teddyFur, -.024, .016, .034);
+  mesh(teddyBody, new T.SphereGeometry(.021, 10, 8), teddyFur, .024, .016, .034);
+  mesh(teddyBody, new T.CylinderGeometry(.027, .030, .018, 14), teddyScarf, 0, .084, 0);
+  const teddyHead = group(teddyBody, 0, .106, 0);
+  teddyHead.userData.noBatch = true;
+  mesh(teddyHead, new T.SphereGeometry(.036, 14, 12), teddyFur, 0, .014, 0);
+  mesh(teddyHead, new T.SphereGeometry(.014, 10, 8), teddyFur, -.027, .042, -.004);
+  mesh(teddyHead, new T.SphereGeometry(.014, 10, 8), teddyFur, .027, .042, -.004);
+  mesh(teddyHead, new T.SphereGeometry(.017, 10, 8), teddyCream, 0, .007, .027).scale.set(1.1, .85, .85);
+  mesh(teddyHead, new T.SphereGeometry(.005, 8, 6), rubber, 0, .013, .041);
+  mesh(teddyHead, new T.SphereGeometry(.0045, 8, 6), rubber, -.014, .020, .032);
+  mesh(teddyHead, new T.SphereGeometry(.0045, 8, 6), rubber, .014, .020, .032);
+
+  // Dash coffee cup (in front of passenger side)
+  const dashCoffee = group(passengerDash, -.08, 0, .03);
+  mesh(dashCoffee, new T.CylinderGeometry(.038, .028, .102, 16), cupBody, 0, .051, 0);
+  mesh(dashCoffee, new T.CylinderGeometry(.040, .035, .046, 16), cupSleeve, 0, .053, 0);
+  mesh(dashCoffee, new T.CylinderGeometry(.041, .041, .016, 16), rubber, 0, .106, 0);
+  box(dashCoffee, cupSleeve, .012, .119, 0, .006, .026, .003).rotation.z = -.25;
+
+  // Late-night drink cans & sticky note on outer passenger dash
+  const canMat = surface(0x16243a, .35, .65);
+  const canBand = luminous(0xe3a857);
+  for (const [cx, cz] of [[-.22, -.03], [-.28, .02]]) {
+    mesh(passengerDash, new T.CylinderGeometry(.026, .026, .088, 14), canMat, cx, .044, cz);
+    mesh(passengerDash, new T.CylinderGeometry(.0265, .0265, .022, 14), canBand, cx, .054, cz);
+    mesh(passengerDash, new T.CylinderGeometry(.025, .026, .005, 14), alloy, cx, .089, cz);
+  }
+  box(passengerDash, luminous(0xebdf9a), .26, .004, .07, .075, .003, .062).rotation.y = -.22;
+  batchMeshes(passengerDash, true);
   trim(cabin, leather, [0,1.60,-.41], [0,1.459,-.839], .04);
   box(cabin, rubber, 0, 1.46, -.843, .33, .094, .025);
   const mirrors = [];
@@ -366,13 +469,21 @@ export function buildCar(rig,driverHand=null,mirrorWidth=256,mirrorHeight=128) {
   const handlePosition = new T.Vector3();
   let patternLayout, patternGearCount = 0;
   let previousGear = 1, shiftAt = -Infinity, shiftStart = [0,0], nextClock = 0, brakeReach = 0;
-  function pose(side,now,dt,gear,manual,vehicle,pullBrake,smoking=false) {
+  let charmSwingZ = 0, charmSwingX = 0, bobPhase = 0;
+  function pose(side,now,dt,gear,manual,vehicle,pullBrake,smoking=false,steer=0,speed=0) {
     shifter.visible = !vehicle.electric;
     manual = manual && !vehicle.electric;
     column.position.x = gauges.screen.position.x = gaugeFrame.position.x = side*.46;
     shifter.position.x = side*.105;
     brakeMount.position.x = side*.163;
     dashClock.screen.position.x = side*.319;
+    passengerDash.position.x = -side*.46;
+    visorCard.position.x = side*.46;
+    bobPhase += dt * (2.5 + Math.min(Math.abs(speed) * .08, 12));
+    charmSwingZ = T.MathUtils.damp(charmSwingZ, T.MathUtils.clamp(-steer * 1.4, -.34, .34) + Math.sin(bobPhase * .7) * .035, 6.5, dt);
+    charmSwingX = T.MathUtils.damp(charmSwingX, (pullBrake ? -.26 : 0) + Math.cos(bobPhase * .55) * .025, 7.5, dt);
+    mirrorCharm.rotation.set(charmSwingX, Math.sin(now * .0014) * .12, charmSwingZ);
+    teddyHead.rotation.set(Math.sin(bobPhase * 1.3) * .09 + (pullBrake ? -.14 : 0), Math.sin(bobPhase * .5) * .08, charmSwingZ * .55);
     hoodPaint.color.set(vehicle.color);
     hoodStripe.visible = vehicle.style === 'Touring coupe';
     emblem.screen.visible = vehicle.style === 'Touring coupe';

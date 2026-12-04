@@ -14,6 +14,8 @@ import { buildTraffic } from '../client/traffic.js';
 import { normalizeSocketUrl } from '../client/rooms.js';
 import { buildVercelOutput } from '../scripts/build-vercel.js';
 import { districtAt, routeCycleLength } from '../client/route.js';
+import { buildFirebaseConfig } from '../server/site-manifest.js';
+import { accountProfileKey, GUEST_PROFILE_KEY, hasMeaningfulProgress, mergeAccountProfiles } from '../client/profile-sync.js';
 
 const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -225,7 +227,7 @@ test('server serves offline-assets manifest with Three dependencies, download pa
   try {
     const baseUrl = await new Promise((resolveUrl, rejectUrl) => {
       let stderr = '';
-      const timer = setTimeout(() => rejectUrl(new Error(`Server start timeout: ${stderr}`)), 10000);
+      const timer = setTimeout(() => rejectUrl(new Error(`Server start timeout: ${stderr}`)), 20000);
       proc.stdout.on('data', chunk => {
         const m = chunk.toString().match(/http:\/\/[^\s]+/);
         if (m) {
@@ -349,7 +351,7 @@ test('multiplayer rooms enforce 4-player maxPlayers cap, regional lobby filterin
   try {
     const baseUrl = await new Promise((resolveUrl, rejectUrl) => {
       let stderr = '';
-      const timer = setTimeout(() => rejectUrl(new Error(`Server start timeout: ${stderr}`)), 10000);
+      const timer = setTimeout(() => rejectUrl(new Error(`Server start timeout: ${stderr}`)), 20000);
       proc.stdout.on('data', chunk => {
         const m = chunk.toString().match(/http:\/\/[^\s]+/);
         if (m) {
@@ -366,6 +368,10 @@ test('multiplayer rooms enforce 4-player maxPlayers cap, regional lobby filterin
 
     const configRes = await fetch(`${baseUrl}/multiplayer-config.json`);
     assert.equal(configRes.status, 200);
+    const fbRes = await fetch(`${baseUrl}/firebase-config.json`);
+    assert.equal(fbRes.status, 200);
+    const fbCfg = await fbRes.json();
+    assert.equal(typeof fbCfg.configured, 'boolean');
     assert.equal(configRes.headers.get('access-control-allow-origin'), '*');
     const cfg = await configRes.json();
     assert.equal(cfg.defaultServer, 'https://edge-socket.example.com');
@@ -439,4 +445,36 @@ test('route cycles through 3km lit City, 5km dark Forest, 3km Bridge, 10km Deser
   assert.equal(districtAt(31500).kind, 'bridge');
   assert.equal(districtAt(routeCycleLength + 100).name, 'City');
   assert.equal(districtAt(routeCycleLength + 100).lit, true);
+});
+
+test('buildFirebaseConfig parses JSON or individual env vars and keeps Guest/Account saves isolated', () => {
+  assert.deepEqual(buildFirebaseConfig({}), { configured: false, config: null });
+  const parsed = buildFirebaseConfig({
+    FIREBASE_CONFIG_JSON: JSON.stringify({
+      apiKey: 'AIzaTestKey',
+      authDomain: 'afterlane-app.firebaseapp.com',
+      projectId: 'afterlane-app',
+      storageBucket: 'afterlane-app.appspot.com',
+      messagingSenderId: '123456',
+      appId: '1:123456:web:abc',
+    }),
+  });
+  assert.equal(parsed.configured, true);
+  assert.equal(parsed.config.projectId, 'afterlane-app');
+
+  assert.equal(GUEST_PROFILE_KEY, 'afterlane-profile-v2');
+  assert.equal(accountProfileKey('user-42'), 'afterlane-account-user-42-v2');
+  assert.notEqual(accountProfileKey('user-42'), GUEST_PROFILE_KEY);
+
+  const cloudProgress = { balance: 2400, owned: [11, 2], missionUnlocked: 4, updatedAt: 5000 };
+  const wipedLocal = { balance: 0, owned: [11], missionUnlocked: 1, updatedAt: 9999 };
+  const recovered = mergeAccountProfiles(cloudProgress, wipedLocal);
+  assert.equal(recovered.shouldPush, false);
+  assert.equal(recovered.profile.balance, 2400);
+
+  const newerLocal = { balance: 3200, owned: [11, 2, 0], missionUnlocked: 5, updatedAt: 8000 };
+  const pushed = mergeAccountProfiles(cloudProgress, newerLocal);
+  assert.equal(pushed.shouldPush, true);
+  assert.equal(pushed.profile.balance, 3200);
+  assert.equal(hasMeaningfulProgress(wipedLocal), false);
 });

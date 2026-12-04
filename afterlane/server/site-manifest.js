@@ -108,3 +108,27 @@ export function buildMultiplayerConfig(env = process.env, { isStatic = false } =
 
   return { defaultServer, servers };
 }
+
+/** Build public Firebase Web SDK configuration from environment variables. */
+export function buildFirebaseConfig(env = process.env) {
+  let raw = null;
+  if (env.FIREBASE_CONFIG_JSON) {
+    try {
+      const parsed = JSON.parse(env.FIREBASE_CONFIG_JSON);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) raw = parsed;
+    } catch { /* Ignore malformed FIREBASE_CONFIG_JSON. */ }
+  }
+  const config = {
+    apiKey: String(raw?.apiKey || env.FIREBASE_API_KEY || '').trim(),
+    authDomain: String(raw?.authDomain || env.FIREBASE_AUTH_DOMAIN || '').trim(),
+    projectId: String(raw?.projectId || env.FIREBASE_PROJECT_ID || '').trim(),
+    storageBucket: String(raw?.storageBucket || env.FIREBASE_STORAGE_BUCKET || '').trim(),
+    messagingSenderId: String(raw?.messagingSenderId || env.FIREBASE_MESSAGING_SENDER_ID || '').trim(),
+    appId: String(raw?.appId || env.FIREBASE_APP_ID || '').trim(),
+  };
+  const configured = Boolean(config.apiKey && config.authDomain && config.projectId && config.appId);
+  return {
+    configured,
+    config: configured ? config : null,
+  };
+}

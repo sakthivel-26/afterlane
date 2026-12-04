@@ -2,7 +2,7 @@ import { cp, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadModelAssets } from '../server/model-assets.js';
-import { buildMultiplayerConfig, buildOfflineManifest, collectThreeDeps } from '../server/site-manifest.js';
+import { buildFirebaseConfig, buildMultiplayerConfig, buildOfflineManifest, collectThreeDeps } from '../server/site-manifest.js';
 
 const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const clientDir = resolve(rootDir, 'client');
@@ -35,12 +35,14 @@ export async function buildVercelOutput({ outDir = distDir, env = process.env } 
   const { versions } = await loadModelAssets();
   const apkStat = await stat(resolve(clientDir, 'afterlane.apk')).catch(() => null);
   const multiplayerConfig = buildMultiplayerConfig(env, { isStatic: true });
+  const firebaseConfig = buildFirebaseConfig(env);
 
   await Promise.all([
     writeFile(resolve(outDir, 'model-versions.json'), JSON.stringify(versions)),
     writeFile(resolve(outDir, 'offline-assets.json'), JSON.stringify(offlineAssets)),
     writeFile(resolve(outDir, 'apk-info.json'), JSON.stringify({ size: apkStat?.size ?? 0 })),
     writeFile(resolve(outDir, 'multiplayer-config.json'), JSON.stringify(multiplayerConfig)),
+    writeFile(resolve(outDir, 'firebase-config.json'), JSON.stringify(firebaseConfig)),
     writeFile(resolve(outDir, 'healthz.txt'), 'ok'),
   ]);
 

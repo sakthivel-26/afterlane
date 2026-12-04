@@ -57,6 +57,7 @@
     <summary aria-label="Game menu" title="Game menu"><i></i><i></i><i></i></summary>
     <nav aria-label="Game options">
       <button id="home-menu" type="button">Home page</button>
+      <button id="open-account" type="button">Account &amp; Cloud Save</button>
       <button id="multiplayer" type="button">Multiplayer</button>
       <button id="settings" type="button">Settings</button>
       <button id="custom-controls" type="button">Custom controller</button>
@@ -79,6 +80,10 @@
 <p class="route"><span></span> ROUTE 07 <b> / </b> NORTHBOUND</p>
 <h1>The night<br>is yours<span>.</span></h1>
 <p class="sub">Drive offline first in Missions or Free Play, or race friends in Online Multiplayer.</p>
+<div id="account-bar" class="account-bar" role="status" aria-live="polite">
+  <span id="account-label">Guest · Local save on this device</span>
+  <button id="account-open" type="button">Sign In / Guest</button>
+</div>
 <div class="intro-actions">
   <button id="play-missions" type="button" disabled>Play with Mission</button>
   <button id="start" type="button" disabled>Loading route…</button>
@@ -180,6 +185,39 @@
   </div>
 </div>
 <dialog id="panel"><div class="panel-heading"><h2 id="panel-title"></h2><button id="close-panel" aria-label="Close">Close</button></div><div id="panel-content"></div></dialog>
+<dialog id="auth-dialog" aria-labelledby="auth-title">
+  <div class="panel-heading"><h2 id="auth-title">Account &amp; Cloud Save</h2><button id="auth-close" type="button">Close</button></div>
+  <div class="auth-body">
+    <p id="auth-summary" class="auth-summary">Choose Email/Google login to back up your cars, coins, missions, and route progress in Firebase Cloud, or continue as a Guest (saved locally on this device).</p>
+    <div id="auth-signed-in" hidden>
+      <div class="auth-user-card">
+        <strong id="auth-user-email"></strong>
+        <span id="auth-sync-badge">Cloud synced</span>
+      </div>
+      <div class="auth-actions-row">
+        <button id="auth-sync-now" type="button">Sync Now</button>
+        <button id="auth-import-guest" type="button">Import Guest Save</button>
+        <button id="auth-signout-guest" type="button">Switch to Guest</button>
+      </div>
+    </div>
+    <div id="auth-signed-out">
+      <button id="auth-google" type="button" class="auth-google-btn">Continue with Google</button>
+      <div class="auth-divider"><span>or sign in with Email</span></div>
+      <form id="auth-email-form" class="auth-form">
+        <label>Email <input id="auth-email" type="email" autocomplete="email" placeholder="driver@example.com" required></label>
+        <label>Password <input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters" required></label>
+        <div class="auth-actions-row">
+          <button id="auth-signin-btn" type="submit">Sign In</button>
+          <button id="auth-signup-btn" type="button">Create Account</button>
+          <button id="auth-reset-btn" type="button">Forgot Password</button>
+        </div>
+      </form>
+      <div class="auth-divider"><span>offline / no account</span></div>
+      <button id="auth-guest-btn" type="button" class="auth-guest-btn">Continue as Guest (Local Storage)</button>
+    </div>
+    <p id="auth-feedback" class="auth-feedback" role="status" aria-live="polite"></p>
+  </div>
+</dialog>
 <aside id="room-score" hidden aria-live="polite"></aside>
 <dialog id="garage-panel" aria-labelledby="garage-title">
   <div class="panel-heading"><h2 id="garage-title">Garage</h2><button id="garage-close" type="button">Close</button></div>
