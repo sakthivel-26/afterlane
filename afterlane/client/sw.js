@@ -1,4 +1,4 @@
-const CACHE_NAME = 'afterlane-app-v20';
+const CACHE_NAME = 'afterlane-app-v21';
 
 const FALLBACK_ASSETS = [
   '/',
@@ -68,13 +68,35 @@ function cacheKeyFor(url) {
   return url.pathname;
 }
 
+async function networkFirstWithFallback(event, url, timeoutMs = 2500) {
+  const { request } = event;
+  const cache = await caches.open(CACHE_NAME);
+  const key = cacheKeyFor(url);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const live = await fetch(request, { cache: 'no-cache', signal: ctrl.signal });
+    clearTimeout(timer);
+    if (live && live.ok && live.type === 'basic') {
+      await cache.put(key, live.clone());
+      return live;
+    }
+  } catch {
+    clearTimeout(timer);
+  }
+  const cached = await cache.match(key)
+    || (request.mode === 'navigate' ? (await cache.match('/') || await cache.match('/index.html')) : null);
+  if (cached) return cached;
+  return new Response('Offline', { status: 503, statusText: 'Offline' });
+}
+
 async function offlineFirst(event, url) {
   const { request } = event;
   const cache = await caches.open(CACHE_NAME);
   const key = cacheKeyFor(url);
   const cached = await cache.match(key);
 
-  const networkRefresh = fetch(request)
+  const networkRefresh = fetch(request, { cache: 'no-cache' })
     .then(res => {
       if (res && res.ok && res.type === 'basic') {
         return cache.put(key, res.clone()).then(() => res);
@@ -84,7 +106,6 @@ async function offlineFirst(event, url) {
     .catch(() => null);
 
   if (cached) {
-    // Offline-first: serve cached asset immediately and refresh in background.
     event.waitUntil(networkRefresh);
     return cached;
   }
@@ -102,5 +123,10 @@ async function offlineFirst(event, url) {
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
   if (shouldBypass(url, event.request)) return;
+  const isAppShell = !url.pathname.startsWith('/three/') && !url.pathname.startsWith('/socket.io/');
+  if (event.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html' || (isAppShell && (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')))) {
+    event.respondWith(networkFirstWithFallback(event, url));
+    return;
+  }
   event.respondWith(offlineFirst(event, url));
 });

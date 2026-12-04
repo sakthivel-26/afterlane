@@ -88,9 +88,10 @@ if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
       location.reload();
     }
   });
-  navigator.serviceWorker.register('/sw.js').then(reg => {
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
     swReady = Boolean(reg.active || reg.waiting || reg.installing);
     refreshModeStatus();
+    void reg.update().catch(() => {});
     return navigator.serviceWorker.ready;
   }).then(() => {
     swReady = true;
