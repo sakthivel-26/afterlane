@@ -1,4 +1,4 @@
-const CACHE_NAME = 'afterlane-app-v19';
+const CACHE_NAME = 'afterlane-app-v20';
 
 const FALLBACK_ASSETS = [
   '/',

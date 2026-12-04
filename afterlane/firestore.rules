@@ -74,7 +74,7 @@ service cloud.firestore {
       return !('email' in data) || (
         data.email is string &&
         data.email.size() <= 254 &&
-        (data.email == '' || !('email' in request.auth.token) || data.email == request.auth.token.email)
+        (data.email == '' || !('email' in request.auth.token) || data.email.lower() == request.auth.token.email.lower())
       );
     }
 

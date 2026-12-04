@@ -1,6 +1,16 @@
 export const GUEST_PROFILE_KEY = 'afterlane-profile-v2';
 export const AUTH_MODE_KEY = 'afterlane-auth-mode';
 export const LAST_UID_KEY = 'afterlane-last-uid';
+export const LOGIN_GATE_KEY = 'afterlane-login-gate-v1';
+
+const ALLOWED_CLOUD_FIELDS = [
+  'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
+  'weather', 'wipers', 'cabinLight', 'cigarette', 'transmission',
+  'steering', 'controllerStyle', 'steeringSensitivity', 'controlsOpacity',
+  'controllerLayout', 'chaseDistance', 'chaseHeight', 'chaseAngle',
+  'driveSide', 'quality', 'audio', 'missionUnlocked', 'missionCompleted',
+  'bmwM4Bought', 'soloRun', 'email', 'updatedAt',
+];
 
 const FIREBASE_SDK_BASE = 'https://www.gstatic.com/firebasejs/11.6.0';
 const STARTER_VEHICLE_INDEX = 11;
@@ -79,8 +89,21 @@ function writeStorage(key, value) {
   } catch { /* Ignore quota/private mode errors. */ }
 }
 
-function sanitizeForFirestore(value) {
-  return JSON.parse(JSON.stringify(value));
+function sanitizeForFirestore(value, email = '') {
+  const raw = JSON.parse(JSON.stringify(value || {}));
+  const clean = {};
+  for (const field of ALLOWED_CLOUD_FIELDS) {
+    if (field in raw && raw[field] !== undefined) clean[field] = raw[field];
+  }
+  clean.balance = Number.isFinite(clean.balance) && clean.balance >= 0 ? clean.balance : 0;
+  clean.owned = Array.isArray(clean.owned) && clean.owned.length ? clean.owned.slice(0, 60) : [STARTER_VEHICLE_INDEX];
+  clean.selected = Number.isInteger(clean.selected) && clean.selected >= 0 && clean.selected < 60 ? clean.selected : STARTER_VEHICLE_INDEX;
+  clean.missionUnlocked = Number.isInteger(clean.missionUnlocked) ? Math.min(50, Math.max(1, clean.missionUnlocked)) : 1;
+  clean.missionCompleted = clean.missionCompleted && typeof clean.missionCompleted === 'object' && !Array.isArray(clean.missionCompleted) ? clean.missionCompleted : {};
+  clean.updatedAt = Number.isFinite(clean.updatedAt) && clean.updatedAt >= 0 ? clean.updatedAt : Date.now();
+  if (email) clean.email = String(email).trim().slice(0, 254);
+  else if (typeof clean.email === 'string') clean.email = clean.email.trim().slice(0, 254);
+  return clean;
 }
 
 export function createCloudAuth(callbacks = {}) {
@@ -116,11 +139,7 @@ export function createCloudAuth(callbacks = {}) {
     notify();
     try {
       const ref = fsApi.doc(db, 'players', uid);
-      const payload = sanitizeForFirestore({
-        ...profile,
-        email: email || state.user?.email || '',
-        updatedAt: Number.isFinite(profile.updatedAt) ? profile.updatedAt : Date.now(),
-      });
+      const payload = sanitizeForFirestore(profile, email || state.user?.email || '');
       await fsApi.setDoc(ref, payload, { merge: true });
       state.syncState = 'synced';
       notify();
@@ -166,13 +185,16 @@ export function createCloudAuth(callbacks = {}) {
 
   async function handleSignedInUser(user) {
     state.mode = 'firebase';
+    state.error = '';
     state.user = {
       uid: user.uid,
       email: user.email || '',
       displayName: user.displayName || user.email?.split('@')[0] || 'Driver',
+      providerId: user.providerData?.[0]?.providerId || 'password',
     };
     writeStorage(AUTH_MODE_KEY, 'firebase');
     writeStorage(LAST_UID_KEY, user.uid);
+    writeStorage(LOGIN_GATE_KEY, 'firebase');
 
     const localAccount = readJsonStorage(accountProfileKey(user.uid));
     let cloudDoc = null;
@@ -189,19 +211,12 @@ export function createCloudAuth(callbacks = {}) {
       }
     }
 
-    let merged = mergeAccountProfiles(cloudDoc, localAccount);
-    if (!merged && !cloudDoc) {
-      const guestSnapshot = callbacks.readGuestProfile?.() ?? readJsonStorage(GUEST_PROFILE_KEY);
-      if (hasMeaningfulProgress(guestSnapshot)) {
-        merged = { profile: { ...guestSnapshot, updatedAt: Date.now() }, shouldPush: true };
-      }
-    }
-
+    const merged = mergeAccountProfiles(cloudDoc, localAccount);
     const activeProfile = callbacks.onAccountLoad?.(user.uid, merged?.profile ?? null, snapshotProfile => {
       scheduleCloudSave(user.uid, snapshotProfile);
     });
-    if (merged?.shouldPush && activeProfile) {
-      void writeCloudDoc(user.uid, activeProfile, user.email);
+    if ((!cloudDoc || merged?.shouldPush) && activeProfile) {
+      await writeCloudDoc(user.uid, activeProfile, user.email);
     }
     notify();
   }
@@ -305,6 +320,24 @@ export function createCloudAuth(callbacks = {}) {
     state.error = '';
     writeStorage(AUTH_MODE_KEY, 'guest');
     writeStorage(LAST_UID_KEY, null);
+    writeStorage(LOGIN_GATE_KEY, 'guest');
+    if (auth && authApi && state.user) {
+      await authApi.signOut(auth);
+      return;
+    }
+    state.user = null;
+    state.mode = 'guest';
+    state.syncState = 'local';
+    callbacks.onGuestMode?.();
+    notify();
+  }
+
+  async function logOutToLogin() {
+    await flushCloudSave();
+    state.error = '';
+    writeStorage(AUTH_MODE_KEY, 'guest');
+    writeStorage(LAST_UID_KEY, null);
+    writeStorage(LOGIN_GATE_KEY, null);
     if (auth && authApi && state.user) {
       await authApi.signOut(auth);
       return;
@@ -349,6 +382,7 @@ export function createCloudAuth(callbacks = {}) {
     resetPassword,
     signInWithGoogle,
     continueAsGuest,
+    logOutToLogin,
     syncNow,
     importGuestSave,
     flushCloudSave,

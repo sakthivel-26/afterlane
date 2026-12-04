@@ -43,6 +43,35 @@
     <p id="loading-status" aria-live="polite">Initializing driving engine…</p>
   </div>
 </section>
+<section id="login-screen" hidden aria-labelledby="login-title">
+  <div class="login-card">
+    <div class="intro-brand" aria-hidden="true">
+      <svg viewBox="0 0 40 40" width="26" height="26" fill="none">
+        <rect x="2" y="2" width="36" height="36" rx="9" fill="#151d24" stroke="#ffc176" stroke-width="2"/>
+        <path d="M10 33 L17 14 L23 14 L30 33 Z" fill="#ffc176" fill-opacity="0.82"/>
+        <path d="M20 15 L20 20 M20 24 L20 31" stroke="#151d24" stroke-width="2.2" stroke-linecap="round"/>
+        <circle cx="20" cy="10" r="3" fill="#ffc176"/>
+      </svg>
+      <span>AFTERLANE</span>
+    </div>
+    <h2 id="login-title" class="login-title">Driver Account</h2>
+    <p class="auth-summary">Sign in with Google or Email to save your cars, coins, missions, and route progress in Firebase Cloud, or drive as Guest locally on this device.</p>
+    <button id="gate-google" type="button" class="auth-google-btn">Continue with Google</button>
+    <div class="auth-divider"><span>or sign in with Email</span></div>
+    <form id="gate-email-form" class="auth-form">
+      <label>Email <input id="gate-email" type="email" autocomplete="email" placeholder="driver@example.com" required></label>
+      <label>Password <input id="gate-password" type="password" autocomplete="current-password" placeholder="At least 6 characters" required></label>
+      <div class="auth-actions-row">
+        <button id="gate-signin" type="submit">Sign In</button>
+        <button id="gate-signup" type="button">Create Account</button>
+        <button id="gate-reset" type="button">Forgot Password</button>
+      </div>
+    </form>
+    <div class="auth-divider"><span>offline / no account</span></div>
+    <button id="gate-guest" type="button" class="auth-guest-btn">Play as Guest (Local Storage)</button>
+    <p id="gate-feedback" class="auth-feedback" role="status" aria-live="polite"></p>
+  </div>
+</section>
 <main>
 <div id="viewport" aria-label="Three-dimensional highway driving view"></div>
 <header class="game-menu">
@@ -57,7 +86,7 @@
     <summary aria-label="Game menu" title="Game menu"><i></i><i></i><i></i></summary>
     <nav aria-label="Game options">
       <button id="home-menu" type="button">Home page</button>
-      <button id="open-account" type="button">Account &amp; Cloud Save</button>
+      <button id="open-account" type="button">Account</button>
       <button id="multiplayer" type="button">Multiplayer</button>
       <button id="settings" type="button">Settings</button>
       <button id="custom-controls" type="button">Custom controller</button>
@@ -80,10 +109,6 @@
 <p class="route"><span></span> ROUTE 07 <b> / </b> NORTHBOUND</p>
 <h1>The night<br>is yours<span>.</span></h1>
 <p class="sub">Drive offline first in Missions or Free Play, or race friends in Online Multiplayer.</p>
-<div id="account-bar" class="account-bar" role="status" aria-live="polite">
-  <span id="account-label">Guest · Local save on this device</span>
-  <button id="account-open" type="button">Sign In / Guest</button>
-</div>
 <div class="intro-actions">
   <button id="play-missions" type="button" disabled>Play with Mission</button>
   <button id="start" type="button" disabled>Loading route…</button>
@@ -186,23 +211,37 @@
 </div>
 <dialog id="panel"><div class="panel-heading"><h2 id="panel-title"></h2><button id="close-panel" aria-label="Close">Close</button></div><div id="panel-content"></div></dialog>
 <dialog id="auth-dialog" aria-labelledby="auth-title">
-  <div class="panel-heading"><h2 id="auth-title">Account &amp; Cloud Save</h2><button id="auth-close" type="button">Close</button></div>
+  <div class="panel-heading"><h2 id="auth-title">Account</h2><button id="auth-close" type="button">Close</button></div>
   <div class="auth-body">
-    <p id="auth-summary" class="auth-summary">Choose Email/Google login to back up your cars, coins, missions, and route progress in Firebase Cloud, or continue as a Guest (saved locally on this device).</p>
+    <p id="auth-summary" class="auth-summary">Your cloud account syncs cars, coins, missions, and route progress with Firebase Firestore. Guest saves stay strictly on this device.</p>
     <div id="auth-signed-in" hidden>
       <div class="auth-user-card">
-        <strong id="auth-user-email"></strong>
+        <div>
+          <small class="auth-provider-label" id="auth-provider-label">Signed in account</small>
+          <strong id="auth-user-email"></strong>
+        </div>
         <span id="auth-sync-badge">Cloud synced</span>
       </div>
       <div class="auth-actions-row">
         <button id="auth-sync-now" type="button">Sync Now</button>
         <button id="auth-import-guest" type="button">Import Guest Save</button>
+      </div>
+      <div class="auth-actions-row">
+        <button id="auth-switch-account" type="button">Use Another Email</button>
         <button id="auth-signout-guest" type="button">Switch to Guest</button>
+        <button id="auth-logout" type="button" class="auth-logout-btn">Log out</button>
       </div>
     </div>
     <div id="auth-signed-out">
+      <div class="auth-user-card">
+        <div>
+          <small class="auth-provider-label">Current session</small>
+          <strong>Guest · Local Storage</strong>
+        </div>
+        <span class="auth-guest-badge">This device</span>
+      </div>
       <button id="auth-google" type="button" class="auth-google-btn">Continue with Google</button>
-      <div class="auth-divider"><span>or sign in with Email</span></div>
+      <div class="auth-divider"><span>sign in with Email</span></div>
       <form id="auth-email-form" class="auth-form">
         <label>Email <input id="auth-email" type="email" autocomplete="email" placeholder="driver@example.com" required></label>
         <label>Password <input id="auth-password" type="password" autocomplete="current-password" placeholder="At least 6 characters" required></label>
@@ -212,8 +251,7 @@
           <button id="auth-reset-btn" type="button">Forgot Password</button>
         </div>
       </form>
-      <div class="auth-divider"><span>offline / no account</span></div>
-      <button id="auth-guest-btn" type="button" class="auth-guest-btn">Continue as Guest (Local Storage)</button>
+      <button id="auth-open-gate" type="button" class="auth-guest-btn">Log out to Login Screen</button>
     </div>
     <p id="auth-feedback" class="auth-feedback" role="status" aria-live="polite"></p>
   </div>

@@ -240,11 +240,12 @@ export function buildOptions(pause, trafficChanged, garageActions) {
   const garagePanel = document.querySelector('#garage-panel');
   const missionDialog = document.querySelector('#mission-dialog');
   const authDialog = document.querySelector('#auth-dialog');
+  const loginScreen = document.querySelector('#login-screen');
   document.querySelector('#garage').addEventListener('click',openGarage(settings,{...garageActions,pause,save}));
   document.querySelector('#settings').addEventListener('click', () => open(showSettings));
   document.querySelector('#custom-controls')?.addEventListener('click', () => layoutEditor.open());
   document.querySelector('#close-panel').addEventListener('click', () => panel.close());
-  return {settings,panel, save, setAccountScope, readGuestProfile, exportProfile, openSettings:() => open(showSettings), openController:() => layoutEditor.open(), get editingControls() { return layoutEditor.isOpen; }, get modalOpen() { return panel.open||garagePanel.open||Boolean(missionDialog?.open)||Boolean(authDialog?.open)||layoutEditor.isOpen; }};
+  return {settings,panel, save, setAccountScope, readGuestProfile, exportProfile, openSettings:() => open(showSettings), openController:() => layoutEditor.open(), get editingControls() { return layoutEditor.isOpen; }, get modalOpen() { return panel.open||garagePanel.open||Boolean(missionDialog?.open)||Boolean(authDialog?.open)||Boolean(loginScreen && !loginScreen.hidden)||layoutEditor.isOpen; }};
 }
 
 export function buildRain(rig) {

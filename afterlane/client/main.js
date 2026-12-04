@@ -18,7 +18,7 @@ import { bindChaseOrbit, chasePose } from './chase-camera.js';
 import { buildSuspension } from './suspension.js';
 import { wheelAnimator } from './wheel-motion.js';
 import { loadPlantKit } from './plants.js';
-import { accountProfileKey, AUTH_MODE_KEY, createCloudAuth, formatAuthError, GUEST_PROFILE_KEY, LAST_UID_KEY } from './profile-sync.js';
+import { accountProfileKey, AUTH_MODE_KEY, createCloudAuth, formatAuthError, GUEST_PROFILE_KEY, LAST_UID_KEY, LOGIN_GATE_KEY } from './profile-sync.js';
 import { bindTouchGear, bindTouchWheel } from './touch-controls.js';
 import { readSoloRun } from './solo-run.js';
 import { buildMissionMap, missions } from './missions.js';
@@ -78,7 +78,16 @@ function refreshModeStatus() {
     ? 'Offline ready (1st) · Online Multiplayer available'
     : 'Solo works offline · Online Multiplayer ready';
 }
+let driveActive = false;
 if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloadedForSw = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloadedForSw && !driveActive) {
+      reloadedForSw = true;
+      location.reload();
+    }
+  });
   navigator.serviceWorker.register('/sw.js').then(reg => {
     swReady = Boolean(reg.active || reg.waiting || reg.installing);
     refreshModeStatus();
@@ -384,65 +393,92 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     }
   });
   const settings = options.settings;
+  const loginScreen = document.querySelector('#login-screen');
   const authDialog = document.querySelector('#auth-dialog');
-  const accountLabel = document.querySelector('#account-label');
-  const accountOpenBtn = document.querySelector('#account-open');
   const menuAccountBtn = document.querySelector('#open-account');
   const authCloseBtn = document.querySelector('#auth-close');
   const authSignedIn = document.querySelector('#auth-signed-in');
   const authSignedOut = document.querySelector('#auth-signed-out');
+  const authProviderLabel = document.querySelector('#auth-provider-label');
   const authUserEmail = document.querySelector('#auth-user-email');
   const authSyncBadge = document.querySelector('#auth-sync-badge');
-  const authGoogleBtn = document.querySelector('#auth-google');
-  const authEmailForm = document.querySelector('#auth-email-form');
-  const authEmailInput = document.querySelector('#auth-email');
-  const authPasswordInput = document.querySelector('#auth-password');
-  const authSignUpBtn = document.querySelector('#auth-signup-btn');
-  const authResetBtn = document.querySelector('#auth-reset-btn');
-  const authGuestBtn = document.querySelector('#auth-guest-btn');
   const authSyncNowBtn = document.querySelector('#auth-sync-now');
   const authImportGuestBtn = document.querySelector('#auth-import-guest');
+  const authSwitchAccountBtn = document.querySelector('#auth-switch-account');
   const authSignOutGuestBtn = document.querySelector('#auth-signout-guest');
+  const authLogoutBtn = document.querySelector('#auth-logout');
+  const authOpenGateBtn = document.querySelector('#auth-open-gate');
   const authFeedback = document.querySelector('#auth-feedback');
+  const gateFeedback = document.querySelector('#gate-feedback');
+  const gateGuestBtn = document.querySelector('#gate-guest');
 
+  const authControlButtons = [
+    '#gate-google', '#gate-signin', '#gate-signup', '#gate-reset', '#gate-guest',
+    '#auth-google', '#auth-signin-btn', '#auth-signup-btn', '#auth-reset-btn',
+    '#auth-sync-now', '#auth-import-guest', '#auth-switch-account', '#auth-signout-guest', '#auth-logout', '#auth-open-gate',
+  ].map(sel => document.querySelector(sel)).filter(Boolean);
+
+  function setAuthMessage(msg = '') {
+    if (authFeedback) authFeedback.textContent = msg;
+    if (gateFeedback) gateFeedback.textContent = msg;
+  }
   function setAuthBusy(busy) {
-    for (const el of [authGoogleBtn, authSignUpBtn, authResetBtn, authGuestBtn, authSyncNowBtn, authImportGuestBtn, authSignOutGuestBtn, document.querySelector('#auth-signin-btn')]) {
-      if (el) el.disabled = busy;
+    for (const el of authControlButtons) el.disabled = busy;
+  }
+  function showLoginGate(prefillEmail = '') {
+    if (playing) setPlaying(false);
+    if (authDialog?.open) authDialog.close();
+    if (loginScreen) loginScreen.hidden = false;
+    setAuthMessage('');
+    const gateEmail = document.querySelector('#gate-email');
+    if (gateEmail) {
+      if (prefillEmail) gateEmail.value = prefillEmail;
+      setTimeout(() => gateEmail.focus(), 40);
     }
   }
+  function hideLoginGate() {
+    if (loginScreen) loginScreen.hidden = true;
+  }
+  const hasChosenGate = () => {
+    try { return Boolean(localStorage.getItem(LOGIN_GATE_KEY)); } catch { return false; }
+  };
+  let initialGateResolved = false;
+
   function renderAuthState(st) {
     if (st.user) {
       const label = st.user.email || st.user.displayName || 'Signed in';
-      if (accountLabel) accountLabel.textContent = st.syncState === 'syncing'
-        ? `${label} · Syncing…`
-        : st.syncState === 'error'
-          ? `${label} · Sync issue`
-          : `${label} · Cloud saved`;
-      if (accountOpenBtn) accountOpenBtn.textContent = 'Account';
+      if (menuAccountBtn) menuAccountBtn.textContent = `Account · ${label}`;
+      if (authProviderLabel) {
+        authProviderLabel.textContent = st.user.providerId === 'google.com' ? 'Google Account' : 'Email Account';
+      }
       if (authSignedIn) authSignedIn.hidden = false;
       if (authSignedOut) authSignedOut.hidden = true;
       if (authUserEmail) authUserEmail.textContent = label;
       if (authSyncBadge) {
         authSyncBadge.textContent = st.syncState === 'syncing' ? 'Syncing…' : st.syncState === 'offline' ? 'Offline cache' : st.syncState === 'error' ? 'Sync error' : 'Cloud synced';
       }
+      hideLoginGate();
+      initialGateResolved = true;
     } else {
-      if (accountLabel) accountLabel.textContent = st.configured
-        ? 'Guest · Saved locally on this device'
-        : 'Guest · Local device storage';
-      if (accountOpenBtn) accountOpenBtn.textContent = st.configured ? 'Sign In / Guest' : 'Guest Mode';
+      if (menuAccountBtn) menuAccountBtn.textContent = 'Account · Guest';
       if (authSignedIn) authSignedIn.hidden = true;
       if (authSignedOut) authSignedOut.hidden = false;
-      if (authGoogleBtn) authGoogleBtn.disabled = !st.configured && st.ready;
-      if (authFeedback && !st.configured && st.ready && !authFeedback.textContent) {
-        authFeedback.textContent = 'Guest saves work offline right now. Add Firebase Web Config to enable Email & Google cloud backup.';
+      if (st.ready && !initialGateResolved) {
+        initialGateResolved = true;
+        if (!hasChosenGate()) showLoginGate();
       }
     }
-    if (st.error && authFeedback) authFeedback.textContent = st.error;
+    if (st.error) setAuthMessage(st.error);
   }
+  if (!hasChosenGate() && (() => { try { return localStorage.getItem(AUTH_MODE_KEY) !== 'firebase'; } catch { return true; } })()) {
+    showLoginGate();
+  }
+
   const cloudAuth = createCloudAuth({
     readGuestProfile: () => options.readGuestProfile(),
     onAccountLoad: (uid, mergedProfile, scheduleSave) => {
       const applied = options.setAccountScope(uid, mergedProfile, scheduleSave);
+      hideLoginGate();
       if (authDialog?.open) authDialog.close();
       return applied;
     },
@@ -454,41 +490,51 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   void cloudAuth.init();
   function openAuthDialog() {
     if (playing) setPlaying(false);
-    if (authFeedback) authFeedback.textContent = '';
+    setAuthMessage('');
     renderAuthState(cloudAuth.state);
     authDialog?.showModal();
   }
-  accountOpenBtn?.addEventListener('click', openAuthDialog);
   menuAccountBtn?.addEventListener('click', openAuthDialog);
   authCloseBtn?.addEventListener('click', () => authDialog?.close());
+
   async function runAuthAction(fn, okMsg = '') {
     setAuthBusy(true);
-    if (authFeedback) authFeedback.textContent = '';
+    setAuthMessage('');
     try {
       await fn();
-      if (okMsg && authFeedback) authFeedback.textContent = okMsg;
+      if (okMsg) setAuthMessage(okMsg);
     } catch (err) {
-      if (authFeedback) authFeedback.textContent = formatAuthError(err);
+      setAuthMessage(formatAuthError(err));
     } finally {
       setAuthBusy(false);
     }
   }
-  authGoogleBtn?.addEventListener('click', () => void runAuthAction(() => cloudAuth.signInWithGoogle()));
-  authEmailForm?.addEventListener('submit', e => {
-    e.preventDefault();
-    void runAuthAction(() => cloudAuth.signInWithEmail(authEmailInput?.value, authPasswordInput?.value));
-  });
-  authSignUpBtn?.addEventListener('click', () => {
-    void runAuthAction(() => cloudAuth.signUpWithEmail(authEmailInput?.value, authPasswordInput?.value), 'Account created & synced!');
-  });
-  authResetBtn?.addEventListener('click', () => {
-    void runAuthAction(() => cloudAuth.resetPassword(authEmailInput?.value), 'Password reset email sent.');
-  });
-  authGuestBtn?.addEventListener('click', () => {
+  function bindAuthForm(googleSel, formSel, emailSel, passSel, signUpSel, resetSel) {
+    document.querySelector(googleSel)?.addEventListener('click', () => void runAuthAction(() => cloudAuth.signInWithGoogle()));
+    document.querySelector(formSel)?.addEventListener('submit', e => {
+      e.preventDefault();
+      const email = document.querySelector(emailSel)?.value;
+      const password = document.querySelector(passSel)?.value;
+      void runAuthAction(() => cloudAuth.signInWithEmail(email, password));
+    });
+    document.querySelector(signUpSel)?.addEventListener('click', () => {
+      const email = document.querySelector(emailSel)?.value;
+      const password = document.querySelector(passSel)?.value;
+      void runAuthAction(() => cloudAuth.signUpWithEmail(email, password), 'Account created & synced!');
+    });
+    document.querySelector(resetSel)?.addEventListener('click', () => {
+      const email = document.querySelector(emailSel)?.value;
+      void runAuthAction(() => cloudAuth.resetPassword(email), 'Password reset email sent.');
+    });
+  }
+  bindAuthForm('#gate-google', '#gate-email-form', '#gate-email', '#gate-password', '#gate-signup', '#gate-reset');
+  bindAuthForm('#auth-google', '#auth-email-form', '#auth-email', '#auth-password', '#auth-signup-btn', '#auth-reset-btn');
+
+  gateGuestBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
       await cloudAuth.continueAsGuest();
-      authDialog?.close();
-      showToast('Guest mode · Saved to this device');
+      hideLoginGate();
+      showToast('Guest mode · Saved on this device');
     });
   });
   authSignOutGuestBtn?.addEventListener('click', () => {
@@ -498,10 +544,28 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       showToast('Switched to Guest local storage');
     });
   });
+  authLogoutBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      await cloudAuth.logOutToLogin();
+      showLoginGate();
+    });
+  });
+  authSwitchAccountBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      await cloudAuth.logOutToLogin();
+      showLoginGate();
+    });
+  });
+  authOpenGateBtn?.addEventListener('click', () => {
+    void runAuthAction(async () => {
+      await cloudAuth.logOutToLogin();
+      showLoginGate();
+    });
+  });
   authSyncNowBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
       const ok = await cloudAuth.syncNow(options.exportProfile());
-      if (ok && authFeedback) authFeedback.textContent = 'Progress backed up to Firebase Cloud.';
+      if (ok) setAuthMessage('Progress backed up to Firebase Cloud.');
     });
   });
   authImportGuestBtn?.addEventListener('click', () => {
@@ -933,6 +997,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
 
   function setPlaying(value) {
     playing = value;
+    driveActive = value;
     syncWakeLock(value);
     held.clear();
     for (const [pointer,button] of drivingPointers) {
