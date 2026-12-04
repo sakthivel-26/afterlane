@@ -12,6 +12,7 @@
         "authorizedRedirectUris": [
           "https://afterlane-6a533.firebaseapp.com/__/auth/handler",
           "https://afterlane.vercel.app/__/auth/handler",
+          "https://afterlane.onrender.com/__/auth/handler",
           "http://localhost"
         ]
       }

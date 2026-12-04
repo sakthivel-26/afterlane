@@ -8,6 +8,7 @@ service cloud.firestore {
     // Collection: players
     // Document ID: {userId} (must match request.auth.uid)
     // Fields:
+    //   - driverName: string (optional, size <= 24) - multiplayer display name
     //   - balance: number (required, >= 0, <= 1000000000) - player currency points
     //   - owned: list<int> (required, size 1..60) - unlocked vehicle indices
     //   - selected: int (required, >= 0, < 60) - equipped vehicle index
@@ -86,7 +87,7 @@ service cloud.firestore {
 
     function isValidPlayerProfile(data) {
       return hasOnlyAllowedFields([
-        'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
+        'driverName', 'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
         'weather', 'wipers', 'cabinLight', 'cigarette', 'transmission',
         'steering', 'controllerStyle', 'steeringSensitivity', 'controlsOpacity',
         'controllerLayout', 'chaseDistance', 'chaseHeight', 'chaseAngle',
@@ -94,6 +95,7 @@ service cloud.firestore {
         'bmwM4Bought', 'soloRun', 'email', 'updatedAt'
       ]) &&
       hasRequiredFields(['balance', 'owned', 'selected', 'missionUnlocked', 'missionCompleted', 'updatedAt']) &&
+      isOptionalString(data, 'driverName', 24) &&
       data.balance is number && data.balance >= 0 && data.balance <= 1000000000 &&
       isValidOwnedList(data.owned) &&
       data.selected is int && data.selected >= 0 && data.selected < 60 &&

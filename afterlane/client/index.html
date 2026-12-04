@@ -59,6 +59,7 @@
     <button id="gate-google" type="button" class="auth-google-btn">Continue with Google</button>
     <div class="auth-divider"><span>or sign in with Email</span></div>
     <form id="gate-email-form" class="auth-form">
+      <label>Driver Name (Multiplayer) <input id="gate-name" type="text" maxlength="20" autocomplete="nickname" placeholder="e.g. Sakthi"></label>
       <label>Email <input id="gate-email" type="email" autocomplete="email" placeholder="driver@example.com" required></label>
       <label>Password <input id="gate-password" type="password" autocomplete="current-password" placeholder="At least 6 characters" required></label>
       <div class="auth-actions-row">
@@ -222,6 +223,14 @@
         </div>
         <span id="auth-sync-badge">Cloud synced</span>
       </div>
+      <form id="auth-name-form" class="auth-form">
+        <label>Multiplayer Driver Name
+          <div class="auth-actions-row">
+            <input id="auth-driver-name" type="text" maxlength="20" placeholder="Your name shown above car" required>
+            <button id="auth-save-name" type="submit">Save Name</button>
+          </div>
+        </label>
+      </form>
       <div class="auth-actions-row">
         <button id="auth-sync-now" type="button">Sync Now</button>
         <button id="auth-import-guest" type="button">Import Guest Save</button>

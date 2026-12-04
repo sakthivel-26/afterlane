@@ -14,7 +14,7 @@ export function exhaustUnderLoad(engine,rpm,load,acceleration) {
 }
 
 export function drivingAudio() {
-  let context, engine, resonance, sub, motorFilter, engineGain, rainGain, filter, master, popBuffer;
+  let context, engine, resonance, sub, motorFilter, engineGain, rainGain, filter, master, popBuffer, thunderBuffer;
   let tone = '', nextPop = 0, lastHeavy = -Infinity, previousGear = 0, previousLoad = 0, drivingCar = '';
   let waves;
   let currentCar='', runningSamples=[], audition=null;
@@ -62,6 +62,21 @@ export function drivingAudio() {
         const crack = (Math.random()*2-1)*Math.exp(-t*92)*.75;
         const thump = Math.sin(2*Math.PI*(122*t-123*t*t))*Math.exp(-t*32)*.43;
         pulse[i] = Math.min(1,t*1500)*(crack+thump);
+      }
+      thunderBuffer = context.createBuffer(1, Math.ceil(context.sampleRate * 3.4), context.sampleRate);
+      const thunderSamples = thunderBuffer.getChannelData(0);
+      let brown = 0, brownLow = 0;
+      for (let i = 0; i < thunderSamples.length; i++) {
+        const t = i / context.sampleRate;
+        const white = Math.random() * 2 - 1;
+        brown = (brown + 0.035 * white) / 1.035;
+        brownLow = (brownLow + 0.012 * white) / 1.012;
+        const snap = Math.exp(-t * 18) * white * 0.62;
+        const primaryRoll = Math.exp(-Math.max(0, t - 0.05) * 1.15) * (brown * 3.4 + brownLow * 4.8);
+        const echoRoll = t > 0.65 ? Math.exp(-(t - 0.65) * 1.35) * (brown * 2.2 + brownLow * 3.6) * 0.72 : 0;
+        const fadeIn = Math.min(1, t * 80);
+        const fadeOut = Math.min(1, Math.max(0, (3.4 - t) * 2.2));
+        thunderSamples[i] = Math.max(-1, Math.min(1, fadeIn * fadeOut * (snap + primaryRoll + echoRoll)));
       }
     }
     context.resume().catch(() => {});
@@ -133,8 +148,28 @@ export function drivingAudio() {
     blast.start(time);
   }
 
+  function thunder(strength = 1) {
+    if (!context || context.state !== 'running' || !thunderBuffer) return;
+    const time = context.currentTime;
+    const boom = context.createBufferSource();
+    const lp = context.createBiquadFilter();
+    const gain = context.createGain();
+    boom.buffer = thunderBuffer;
+    boom.playbackRate.value = 0.90 + Math.random() * 0.18;
+    lp.type = 'lowpass';
+    lp.Q.value = 0.8;
+    lp.frequency.setValueAtTime(920, time);
+    lp.frequency.exponentialRampToValueAtTime(140, time + 0.55);
+    lp.frequency.exponentialRampToValueAtTime(68, time + 3.2);
+    gain.gain.setValueAtTime(0.01, time);
+    gain.gain.linearRampToValueAtTime(0.95 * strength, time + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.008, time + 3.3);
+    boom.connect(lp).connect(gain).connect(master);
+    boom.start(time);
+  }
+
   return {
-    wake,tick,
+    wake,tick,thunder,
     preview(vehicle) {
       wake();
       if (context) audition={vehicle,time:context.currentTime};
@@ -191,13 +226,16 @@ export function drivingAudio() {
       const lift = previousLoad>.35 && load<.25;
       const afterfire = time-lastHeavy<.58 && (upshift||lift);
       const underLoad = exhaustUnderLoad(profile,rpm,load,acceleration) && rpm>profile.redline*.88;
+      let didPop = false;
       if (active && !audition && !muted && profile.pop && time>=nextPop && (afterfire||underLoad)) {
         pop(profile,afterfire ? .79 : .44,time);
         if (afterfire && profile.tone!=='crossplane') pop(profile,.28,time+.073);
         nextPop=time+(afterfire ? .42 : 1.1);
+        didPop = true;
       }
       previousGear=gear;
       previousLoad=load;
+      return didPop;
     }
   };
 }

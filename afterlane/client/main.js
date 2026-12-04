@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildCar, drawGauges, group, loadDriverHand, loadVehicleAsset } from './car.js';
+import { buildCar, createExhaustFlames, drawGauges, group, loadDriverHand, loadVehicleAsset } from './car.js';
 import { buildRoad, buildSky, loadJunctionAsset, roadLimit, roadX, roadYaw } from './road.js';
 import { buildTraffic, vehicleBody } from './traffic.js';
 import { dimensions, vehicles } from './vehicle-specs.js';
@@ -336,6 +336,8 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   playerTailRoadWash.rotation.x = -Math.PI / 2;
   playerTailRoadWash.position.set(0, .035, 3.15);
   playerGlowGroup.add(playerTailRoadWash);
+  const playerExhaust = createExhaustFlames(playerGlowGroup);
+  let playerBackfire = 0;
   playerGlowGroup.visible = false;
 
   const effects = drivingEffects(renderer,scene,camera);
@@ -412,11 +414,14 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const authFeedback = document.querySelector('#auth-feedback');
   const gateFeedback = document.querySelector('#gate-feedback');
   const gateGuestBtn = document.querySelector('#gate-guest');
+  const gateNameInput = document.querySelector('#gate-name');
+  const authNameForm = document.querySelector('#auth-name-form');
+  const authDriverNameInput = document.querySelector('#auth-driver-name');
 
   const authControlButtons = [
     '#gate-google', '#gate-signin', '#gate-signup', '#gate-reset', '#gate-guest',
     '#auth-google', '#auth-signin-btn', '#auth-signup-btn', '#auth-reset-btn',
-    '#auth-sync-now', '#auth-import-guest', '#auth-switch-account', '#auth-signout-guest', '#auth-logout', '#auth-open-gate',
+    '#auth-sync-now', '#auth-import-guest', '#auth-save-name', '#auth-switch-account', '#auth-signout-guest', '#auth-logout', '#auth-open-gate',
   ].map(sel => document.querySelector(sel)).filter(Boolean);
 
   function setAuthMessage(msg = '') {
@@ -426,11 +431,24 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   function setAuthBusy(busy) {
     for (const el of authControlButtons) el.disabled = busy;
   }
+  let cloudAuth = null;
+  function currentDriverName() {
+    return (settings.driverName || cloudAuth?.state?.user?.displayName || '').trim().slice(0, 20);
+  }
+  function saveDriverNameSetting(rawName) {
+    const clean = String(rawName || '').trim().slice(0, 20);
+    if (!clean) return '';
+    settings.driverName = clean;
+    try { localStorage.setItem('afterlane-driver-name', clean); } catch {}
+    options.save();
+    return clean;
+  }
   function showLoginGate(prefillEmail = '') {
     if (playing) setPlaying(false);
     if (authDialog?.open) authDialog.close();
     if (loginScreen) loginScreen.hidden = false;
     setAuthMessage('');
+    if (gateNameInput && !gateNameInput.value) gateNameInput.value = currentDriverName();
     const gateEmail = document.querySelector('#gate-email');
     if (gateEmail) {
       if (prefillEmail) gateEmail.value = prefillEmail;
@@ -441,20 +459,27 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     if (loginScreen) loginScreen.hidden = true;
   }
   const hasChosenGate = () => {
-    try { return Boolean(localStorage.getItem(LOGIN_GATE_KEY)); } catch { return false; }
+    try { return sessionStorage.getItem(LOGIN_GATE_KEY) === 'chosen'; } catch { return false; }
+  };
+  const markChosenGate = () => {
+    try { sessionStorage.setItem(LOGIN_GATE_KEY, 'chosen'); } catch {}
   };
   let initialGateResolved = false;
 
   function renderAuthState(st) {
     if (st.user) {
       const label = st.user.email || st.user.displayName || 'Signed in';
-      if (menuAccountBtn) menuAccountBtn.textContent = `Account · ${label}`;
+      const displayLabel = st.user.displayName && st.user.displayName !== st.user.email?.split('@')[0]
+        ? `${st.user.displayName} (${label})`
+        : label;
+      if (menuAccountBtn) menuAccountBtn.textContent = `Account · ${st.user.displayName || label}`;
       if (authProviderLabel) {
         authProviderLabel.textContent = st.user.providerId === 'google.com' ? 'Google Account' : 'Email Account';
       }
       if (authSignedIn) authSignedIn.hidden = false;
       if (authSignedOut) authSignedOut.hidden = true;
-      if (authUserEmail) authUserEmail.textContent = label;
+      if (authUserEmail) authUserEmail.textContent = displayLabel;
+      if (authDriverNameInput) authDriverNameInput.value = currentDriverName() || st.user.displayName || '';
       if (authSyncBadge) {
         authSyncBadge.textContent = st.syncState === 'syncing' ? 'Syncing…' : st.syncState === 'offline' ? 'Offline cache' : st.syncState === 'error' ? 'Sync error' : 'Cloud synced';
       }
@@ -471,17 +496,24 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     }
     if (st.error) setAuthMessage(st.error);
   }
-  if (!hasChosenGate() && (() => { try { return localStorage.getItem(AUTH_MODE_KEY) !== 'firebase'; } catch { return true; } })()) {
-    showLoginGate();
-  }
 
-  const cloudAuth = createCloudAuth({
+  let pendingGateName = '';
+  cloudAuth = createCloudAuth({
     readGuestProfile: () => options.readGuestProfile(),
     onAccountLoad: (uid, mergedProfile, scheduleSave) => {
       const applied = options.setAccountScope(uid, mergedProfile, scheduleSave);
+      const userObj = cloudAuth?.state?.user;
+      if (pendingGateName) {
+        saveDriverNameSetting(pendingGateName);
+        void cloudAuth.updateDisplayName(pendingGateName);
+        pendingGateName = '';
+      } else if (!settings.driverName && userObj?.displayName) {
+        saveDriverNameSetting(userObj.displayName);
+      }
+      markChosenGate();
       hideLoginGate();
       if (authDialog?.open) authDialog.close();
-      return applied;
+      return options.exportProfile();
     },
     onGuestMode: () => {
       options.setAccountScope(null, null, null);
@@ -489,6 +521,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     onStatusChange: renderAuthState,
   });
   void cloudAuth.init();
+  if (!hasChosenGate() && (() => { try { return localStorage.getItem(AUTH_MODE_KEY) !== 'firebase'; } catch { return true; } })()) {
+    showLoginGate();
+  }
   function openAuthDialog() {
     if (playing) setPlaying(false);
     setAuthMessage('');
@@ -510,30 +545,49 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       setAuthBusy(false);
     }
   }
-  function bindAuthForm(googleSel, formSel, emailSel, passSel, signUpSel, resetSel) {
-    document.querySelector(googleSel)?.addEventListener('click', () => void runAuthAction(() => cloudAuth.signInWithGoogle()));
+  function bindAuthForm(googleSel, formSel, emailSel, passSel, signUpSel, resetSel, nameSel = null) {
+    document.querySelector(googleSel)?.addEventListener('click', () => {
+      if (nameSel) pendingGateName = (document.querySelector(nameSel)?.value || '').trim().slice(0, 20);
+      void runAuthAction(() => cloudAuth.signInWithGoogle());
+    });
     document.querySelector(formSel)?.addEventListener('submit', e => {
       e.preventDefault();
+      if (nameSel) pendingGateName = (document.querySelector(nameSel)?.value || '').trim().slice(0, 20);
       const email = document.querySelector(emailSel)?.value;
       const password = document.querySelector(passSel)?.value;
       void runAuthAction(() => cloudAuth.signInWithEmail(email, password));
     });
     document.querySelector(signUpSel)?.addEventListener('click', () => {
+      const enteredName = nameSel ? (document.querySelector(nameSel)?.value || '').trim().slice(0, 20) : '';
+      pendingGateName = enteredName;
       const email = document.querySelector(emailSel)?.value;
       const password = document.querySelector(passSel)?.value;
-      void runAuthAction(() => cloudAuth.signUpWithEmail(email, password), 'Account created & synced!');
+      void runAuthAction(() => cloudAuth.signUpWithEmail(email, password, enteredName), 'Account created & synced!');
     });
     document.querySelector(resetSel)?.addEventListener('click', () => {
       const email = document.querySelector(emailSel)?.value;
       void runAuthAction(() => cloudAuth.resetPassword(email), 'Password reset email sent.');
     });
   }
-  bindAuthForm('#gate-google', '#gate-email-form', '#gate-email', '#gate-password', '#gate-signup', '#gate-reset');
+  bindAuthForm('#gate-google', '#gate-email-form', '#gate-email', '#gate-password', '#gate-signup', '#gate-reset', '#gate-name');
   bindAuthForm('#auth-google', '#auth-email-form', '#auth-email', '#auth-password', '#auth-signup-btn', '#auth-reset-btn');
+
+  authNameForm?.addEventListener('submit', e => {
+    e.preventDefault();
+    void runAuthAction(async () => {
+      const clean = saveDriverNameSetting(authDriverNameInput?.value);
+      if (!clean) throw new Error('Enter your Multiplayer driver name.');
+      await cloudAuth.updateDisplayName(clean);
+      renderAuthState(cloudAuth.state);
+    }, 'Multiplayer name updated & saved!');
+  });
 
   gateGuestBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
+      const enteredName = (gateNameInput?.value || '').trim().slice(0, 20);
+      if (enteredName) saveDriverNameSetting(enteredName);
       await cloudAuth.continueAsGuest();
+      markChosenGate();
       hideLoginGate();
       showToast('Guest mode · Saved on this device');
     });
@@ -541,24 +595,28 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   authSignOutGuestBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
       await cloudAuth.continueAsGuest();
+      markChosenGate();
       authDialog?.close();
       showToast('Switched to Guest local storage');
     });
   });
   authLogoutBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
+      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
       await cloudAuth.logOutToLogin();
       showLoginGate();
     });
   });
   authSwitchAccountBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
+      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
       await cloudAuth.logOutToLogin();
       showLoginGate();
     });
   });
   authOpenGateBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
+      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
       await cloudAuth.logOutToLogin();
       showLoginGate();
     });
@@ -854,6 +912,11 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   });
   const enableChaseOrbit = bindChaseOrbit(viewport,document.querySelector('#chase-tools'),settings,options.save);
   const rooms = connectRooms(scene,settings,{
+    getDriverName: () => currentDriverName(),
+    setDriverName: cleanName => {
+      saveDriverNameSetting(cleanName);
+      if (cloudAuth.state.user) void cloudAuth.updateDisplayName(cleanName);
+    },
     pause:() => { audio.wake(); if (playing) setPlaying(false); },
     start:spawn => {
       activeMission = null;
@@ -1477,7 +1540,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
           Math.floor(now/410)%2 ? signal : 0,maximumSpeed);
         lastGauge = now;
       }
-      rooms.send(now,{distance,x,speed,steering,turn:yaw,headlights:headlights>0,signal});
+      rooms.send(now,{distance,x,speed,steering,turn:yaw,headlights:headlights>0,signal,backfire:playerBackfire > .15});
     }
     updateController(vehicle);
     const model = exteriorModels[selected];
@@ -1623,7 +1686,14 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       }
     }
     const acceleration = dt > 0 ? (Math.abs(speed)-Math.abs(previous.speed))/dt : 0;
-    audio.update(playing,rpm,wet,Math.abs(speed),settings.audio==='Muted',vehicle,engineLoad,acceleration,gear);
+    const didPop = audio.update(playing,rpm,wet,Math.abs(speed),settings.audio==='Muted',vehicle,engineLoad,acceleration,gear);
+    const revSurge = playing && !vehicle.electric && ((gear > lastGear && gear > 1) || (accelerating && rpm > vehicle.engine.redline * .85));
+    if (didPop) playerBackfire = 1;
+    else if (revSurge) playerBackfire = Math.max(playerBackfire, .85);
+    playerBackfire = Math.max(0, playerBackfire - dt * 4.2);
+    if (playerGlowGroup.visible) {
+      playerExhaust.update(vehicle.electric ? 0 : playerBackfire, size.width * .28, size.length * .50, .24, now);
+    }
     if (playing) {
       if (!vehicle.electric && gear !== lastGear) audio.tick(140,.13,.13,'triangle');
       lastGear = gear;
@@ -1631,7 +1701,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       if (wet && wipe !== lastWipe) audio.tick(85,.033,.19,'triangle');
       lastWipe = wipe;
       if (signal && now-lastTick > 410) { audio.tick(510,.07,.05,'triangle'); lastTick = now; }
-      if (flash>.8 && !lastFlash && gameTime>1) audio.tick(40,.55,1.8,'sawtooth');
+      if (flash>.8 && !lastFlash && gameTime>.5) audio.thunder(Math.min(1.35, flash));
       lastFlash = flash>.8;
     }
     const baseFov = camera.aspect < 1.25 ? 74 : 63;

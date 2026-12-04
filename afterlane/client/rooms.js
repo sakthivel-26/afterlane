@@ -1,15 +1,16 @@
 import * as T from 'three';
 import { roadX, roadPosition } from './road-layout.js';
-import { loadVehicleAsset } from './car.js';
+import { createExhaustFlames, loadVehicleAsset } from './car.js';
 import { playerTurn } from './collision.js';
 import { trafficVehicle, vehicleBody } from './traffic.js';
-import { trafficSpecs, vehicles } from './vehicle-specs.js';
+import { dimensions, trafficSpecs, vehicles } from './vehicle-specs.js';
 import { newRouteProgress } from './route.js';
 import { wheelAnimator } from './wheel-motion.js';
 
 const waitingRoute = newRouteProgress();
 const SERVER_STORAGE_KEY = 'afterlane-socket-url';
 const REGION_STORAGE_KEY = 'afterlane-region';
+const DRIVER_NAME_KEY = 'afterlane-driver-name';
 const REGIONS = ['India', 'Asia', 'Middle East', 'Europe', 'North America', 'Nearby / LAN', 'Global'];
 
 function safeStorageGet(key) {
@@ -237,7 +238,8 @@ export function connectRooms(scene, settings, hooks) {
     await ensureConfig();
     if (roomCode) return roomScreen();
 
-    const name = make('input', '', { placeholder: 'Driver name', maxLength: 20 });
+    const initialDriverName = hooks.getDriverName?.() || safeStorageGet(DRIVER_NAME_KEY) || '';
+    const name = make('input', '', { placeholder: 'Driver name', maxLength: 20, value: initialDriverName });
     const code = make('input', '', { placeholder: 'Room code', maxLength: 6, value: initialRoomCode });
     const color = make('input', '', { type: 'color', value: vehicles[settings.selected].color });
     const distanceSelect = make('select', '');
@@ -377,6 +379,11 @@ export function connectRooms(scene, settings, hooks) {
       selectedVehicle = settings.selected;
       selectedRegion = regionSelect.value;
       safeStorageSet(REGION_STORAGE_KEY, selectedRegion);
+      const cleanDriverName = name.value.trim().slice(0, 20);
+      if (cleanDriverName) {
+        safeStorageSet(DRIVER_NAME_KEY, cleanDriverName);
+        hooks.setDriverName?.(cleanDriverName);
+      }
       const maxPlayers = Number(sizeSelect.value) || 4;
       const raceDistance = selectedRaceDistance();
       const hostDisp = serverLabel(activeServer);
@@ -558,22 +565,54 @@ export function connectRooms(scene, settings, hooks) {
 
   function remove(car) {
     scene.remove(car.body);
+    car.exhaust?.dispose();
+    if (car.nameTag) {
+      car.nameTag.material.map?.dispose();
+      car.nameTag.material.dispose();
+    }
     const geometries = new Set();
     car.body.traverse(node => {
-      if (node.isMesh && !node.userData.sharedVehicleGeometry) geometries.add(node.geometry);
+      if (node.isMesh && !node.userData.sharedVehicleGeometry && node.userData.sharedVehicleGeometry !== false) geometries.add(node.geometry);
     });
     for (const geometry of geometries) geometry.dispose();
     car.body.userData.paint.dispose();
     car.body.userData.tailLight.dispose();
   }
 
-  function sync(map, entries, distance, dt, create) {
+  function createNameTagSprite(rawName) {
+    const label = String(rawName || 'Driver').trim().slice(0, 16) || 'Driver';
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 56;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(11, 16, 22, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(12, 8, 232, 40, 14);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 193, 118, 0.6)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = 'bold 23px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#f5f2ea';
+    ctx.fillText(label, 128, 29, 212);
+    const texture = new T.CanvasTexture(canvas);
+    texture.colorSpace = T.SRGBColorSpace;
+    const material = new T.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, sizeAttenuation: true });
+    const sprite = new T.Sprite(material);
+    sprite.scale.set(1.18, .26, 1);
+    sprite.userData.noBatch = true;
+    return sprite;
+  }
+
+  function sync(map, entries, distance, dt, create, now = performance.now()) {
     const ids = new Set(entries.map(entry => entry.id));
     for (const [id, car] of map) if (!ids.has(id)) { remove(car); map.delete(id); }
     for (const entry of entries) {
       const station = entry.station ?? entry.distance;
       const offset = entry.offset ?? entry.x;
-      if (!map.has(entry.id)) map.set(entry.id, { ...create(entry), station, offset });
+      if (!map.has(entry.id)) map.set(entry.id, { ...create(entry), station, offset, prevSpeed: entry.speed || 0, flameLevel: 0 });
       const car = map.get(entry.id);
       const previousStation = car.station, previousOffset = car.offset;
       const predictedStation = car.station + (entry.speed || 0) * Math.min(dt, 0.1);
@@ -588,13 +627,30 @@ export function connectRooms(scene, settings, hooks) {
       car.updateModel?.(Math.abs(car.station - distance));
       car.flashSignal?.(entry.signal, entry.signalAge ?? 0);
       car.animateWheels(Math.abs(travel) < 4 ? travel : 0, steer);
+      if (car.exhaust) {
+        const curSpeed = entry.speed || 0;
+        const accel = dt > 0 ? (curSpeed - car.prevSpeed) / dt : 0;
+        car.prevSpeed = curSpeed;
+        if (entry.backfire || (accel > 5.5 && curSpeed > 8)) {
+          car.flameLevel = Math.max(car.flameLevel, entry.backfire ? 1 : .82);
+        }
+        car.flameLevel = Math.max(0, car.flameLevel - dt * 4.5);
+        car.exhaust.update(car.flameLevel, car.exhaustSpec.halfW, car.exhaustSpec.halfL, .24, now);
+      }
     }
   }
 
   function createRemoteVehicle(p) {
     const vehicle = vehicles[p.vehicle] ?? vehicles[0];
+    const dims = dimensions[vehicle.type] ?? { width: 1.9, height: 1.45, length: 4.3 };
     const car = vehicleBody(scene, vehicle.type, p.color, vehicle.style);
-    const fallbackParts = car.body.children.filter(node => node.name !== 'Contact shade');
+    const exhaust = vehicle.electric ? null : createExhaustFlames(car.body);
+    const nameTag = createNameTagSprite(p.name);
+    nameTag.position.set(0, (dims.height || 1.45) + .36, 0);
+    car.body.add(nameTag);
+    const fallbackParts = car.body.children.filter(node =>
+      node.name !== 'Contact shade' && node !== nameTag && node !== exhaust?.group,
+    );
     const rollFallback = car.animateWheels;
     let rollDetailed = null;
     car.animateWheels = (travel, steer) => {
@@ -614,7 +670,12 @@ export function connectRooms(scene, settings, hooks) {
       car.body.add(detailed);
       rollDetailed = wheelAnimator(detailed);
     });
-    return car;
+    return {
+      ...car,
+      exhaust,
+      exhaustSpec: { halfW: dims.width * .28, halfL: dims.length * .50 },
+      nameTag,
+    };
   }
 
   return {

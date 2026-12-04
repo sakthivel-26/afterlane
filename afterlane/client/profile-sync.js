@@ -4,7 +4,7 @@ export const LAST_UID_KEY = 'afterlane-last-uid';
 export const LOGIN_GATE_KEY = 'afterlane-login-gate-v1';
 
 const ALLOWED_CLOUD_FIELDS = [
-  'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
+  'driverName', 'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
   'weather', 'wipers', 'cabinLight', 'cigarette', 'transmission',
   'steering', 'controllerStyle', 'steeringSensitivity', 'controlsOpacity',
   'controllerLayout', 'chaseDistance', 'chaseHeight', 'chaseAngle',
@@ -284,12 +284,29 @@ export function createCloudAuth(callbacks = {}) {
     await authApi.signInWithEmailAndPassword(auth, cleanEmail, password);
   }
 
-  async function signUpWithEmail(email, password) {
+  async function signUpWithEmail(email, password, driverName = '') {
     requireReady();
     state.error = '';
     const cleanEmail = String(email || '').trim();
+    const cleanName = String(driverName || '').trim().slice(0, 20);
     if (!cleanEmail || !password) throw new Error('Enter both email and password.');
-    await authApi.createUserWithEmailAndPassword(auth, cleanEmail, password);
+    const cred = await authApi.createUserWithEmailAndPassword(auth, cleanEmail, password);
+    if (cleanName && cred?.user && typeof authApi.updateProfile === 'function') {
+      await authApi.updateProfile(cred.user, { displayName: cleanName }).catch(() => {});
+      if (state.user) state.user.displayName = cleanName;
+      notify();
+    }
+  }
+
+  async function updateDisplayName(driverName) {
+    const cleanName = String(driverName || '').trim().slice(0, 20);
+    if (!cleanName) throw new Error('Enter a driver name.');
+    if (auth?.currentUser && authApi && typeof authApi.updateProfile === 'function') {
+      await authApi.updateProfile(auth.currentUser, { displayName: cleanName }).catch(() => {});
+    }
+    if (state.user) state.user.displayName = cleanName;
+    notify();
+    return cleanName;
   }
 
   async function resetPassword(email) {
@@ -384,6 +401,7 @@ export function createCloudAuth(callbacks = {}) {
     continueAsGuest,
     logOutToLogin,
     syncNow,
+    updateDisplayName,
     importGuestSave,
     flushCloudSave,
   };

@@ -17,7 +17,7 @@ export const isMobileDevice = isAndroidApp
   || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
   || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
 const defaultQuality = isMobileDevice ? 'Medium' : 'High';
-const defaults = { balance:0, owned:[starterVehicleIndex], selected:starterVehicleIndex, traffic:28, weather:'Clear Day', wipers:'Auto', cabinLight:'On', cigarette:'Off', transmission:'Automatic', steering:'Touch', controllerStyle:'Wheel', steeringSensitivity:115, controlsOpacity:100, controllerLayout:defaultControllerLayout(), driveSide:'Right-hand drive', quality:defaultQuality, audio:'On', missionUnlocked:1, missionCompleted:{} };
+const defaults = { driverName:'', balance:0, owned:[starterVehicleIndex], selected:starterVehicleIndex, traffic:28, weather:'Thunderstorm', wipers:'Auto', cabinLight:'On', cigarette:'Off', transmission:'Automatic', steering:'Touch', controllerStyle:'Wheel', steeringSensitivity:115, controlsOpacity:100, controllerLayout:defaultControllerLayout(), driveSide:'Right-hand drive', quality:defaultQuality, audio:'On', missionUnlocked:1, missionCompleted:{} };
 
 if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
   void navigator.storage.persist().catch(() => {});
@@ -76,6 +76,7 @@ export function buildOptions(pause, trafficChanged, garageActions) {
   const savedProfile = storedProfile(activeStorageKey);
   const settings = {...defaults,...savedProfile};
   const applyNormalized = source => {
+    settings.driverName = typeof settings.driverName === 'string' ? settings.driverName.trim().slice(0, 20) : '';
     if (!Number.isFinite(settings.balance)) settings.balance=0;
     normalizeChaseControls(settings);
     normalizeControllerLayout(settings);

@@ -10,8 +10,8 @@
 #loading-bar-fill{width:6%;height:100%;border-radius:999px;background:linear-gradient(90deg,#ff9f43,#ffd599);transition:width .24s ease-out}
 #loading-status{margin:4px 0 0;font-size:13px;color:#c9d3d9;min-height:1.3em}
 .intro-brand{display:inline-flex;align-items:center;gap:9px;margin-bottom:8px;font-size:13px;font-weight:800;letter-spacing:.22em;color:#f2f1e8}
-#login-screen{position:fixed;inset:0;z-index:19;display:grid;place-items:center;padding:20px;overflow-y:auto;background:radial-gradient(circle at 50% 25%,#1b2631eb 0%,#0f151bf5 62%,#080b0ffa 100%);backdrop-filter:blur(8px)}
-.login-card{width:min(410px,100%);display:grid;gap:11px;padding:24px 22px;border-radius:18px;border:1px solid #ffffff22;background:#11181ff0;box-shadow:0 24px 60px #00000088}
+#login-screen{position:fixed;inset:0;z-index:19;display:grid;place-items:center;padding:20px;overflow-y:auto;background:linear-gradient(115deg,rgba(6,9,13,.84) 0%,rgba(9,13,18,.52) 52%,rgba(6,9,13,.82) 100%),url('/login-bg.jpg') center/cover no-repeat #080b0f}
+.login-card{width:min(410px,100%);display:grid;gap:10px;padding:22px;border-radius:18px;border:1px solid #ffffff28;background:#0c1218d4;backdrop-filter:blur(10px);box-shadow:0 24px 64px #000000aa}
 .login-title{margin:0;font-size:1.45rem;font-weight:800;color:#f5f2ea}
 #auth-dialog{width:min(430px,calc(100% - 24px));padding:20px;border-radius:14px;border:1px solid #ffffff2b;background:#131b22f5;color:#f2f1e8;box-shadow:0 24px 60px #00000099}
 #auth-dialog::backdrop{background:#060a0eaa}

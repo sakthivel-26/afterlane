@@ -24,6 +24,65 @@ export function mesh(parent, geometry, material, x, y, z) {
   part.position.set(x, y, z);
   return part;
 }
+
+/** Create animated dual exhaust backfire flame cones behind a vehicle's rear bumper. */
+export function createExhaustFlames(parent) {
+  const flameGroup = group(parent);
+  flameGroup.visible = false;
+  const outerGeo = new T.ConeGeometry(.085, .52, 10);
+  outerGeo.translate(0, .26, 0);
+  outerGeo.rotateX(Math.PI / 2);
+  const innerGeo = new T.ConeGeometry(.044, .32, 10);
+  innerGeo.translate(0, .16, 0);
+  innerGeo.rotateX(Math.PI / 2);
+  const outerMat = new T.MeshBasicMaterial({
+    color: 0xff5a16,
+    transparent: true,
+    opacity: .88,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const innerMat = new T.MeshBasicMaterial({
+    color: 0xffeaa6,
+    transparent: true,
+    opacity: .95,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const pipes = [-1, 1].map(side => {
+    const outer = mesh(flameGroup, outerGeo, outerMat, side * .45, .25, 2.08);
+    const inner = mesh(flameGroup, innerGeo, innerMat, side * .45, .25, 2.08);
+    return { side, outer, inner };
+  });
+  return {
+    group: flameGroup,
+    update(intensity, halfW, halfL, pipeY, now) {
+      const show = intensity > .02;
+      flameGroup.visible = show;
+      if (!show) return;
+      const flicker = .78 + .42 * Math.sin(now * .085) * Math.cos(now * .053);
+      const len = Math.max(.35, intensity * flicker * 1.25);
+      const width = .75 + intensity * .45;
+      outerMat.opacity = Math.min(.95, .35 + intensity * .65);
+      innerMat.opacity = Math.min(1, .45 + intensity * .55);
+      for (const p of pipes) {
+        const px = p.side * halfW;
+        p.outer.position.set(px, pipeY, halfL);
+        p.inner.position.set(px, pipeY, halfL);
+        p.outer.scale.set(width, width, len);
+        p.inner.scale.set(width * .9, width * .9, len * .88);
+      }
+    },
+    dispose() {
+      outerGeo.dispose();
+      innerGeo.dispose();
+      outerMat.dispose();
+      innerMat.dispose();
+    },
+  };
+}
 export function configureTexture(texture, maxSize = 1024, maxAniso = 4) {
   if (!texture || !texture.isTexture) return texture;
   if (!texture.isDataTexture && !texture.isRenderTargetTexture) {

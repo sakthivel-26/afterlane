@@ -145,7 +145,7 @@ export function attachRooms(server,modelFootprints) {
       const slot = pickGridSlot(room.players);
       const spawn = GRID_SLOTS[slot];
       const color = /^#[0-9a-f]{6}$/i.test(request.color ?? '') ? request.color : '#628e99';
-      room.players.set(socket.id,{slot,name,vehicle:index,color,distance:spawn.distance,x:spawn.x,speed:0,steering:0,headlights:true,signal:0,score:0,furthest:0,passed:new Set(),near:new Set(),last:Date.now(),respawn:0});
+      room.players.set(socket.id,{slot,name,vehicle:index,color,distance:spawn.distance,x:spawn.x,speed:0,steering:0,headlights:true,signal:0,backfireUntil:0,score:0,furthest:0,passed:new Set(),near:new Set(),last:Date.now(),respawn:0});
       socket.join(room.code);
       ack({code:room.code,maxPlayers:room.maxPlayers,raceDistance:room.raceDistance,region:room.region,isPublic:room.isPublic,spawn});
     });
@@ -176,6 +176,7 @@ export function attachRooms(server,modelFootprints) {
       p.steering = clamp(steering,-1,1);
       p.headlights = state.headlights !== false;
       p.signal = state.signal === 1 || state.signal === -1 ? state.signal : 0;
+      if (state.backfire) p.backfireUntil = now + 220;
       if (Math.floor(distance/15)>p.furthest) {
         p.score += Math.floor(distance/15)-p.furthest;
         p.furthest = Math.floor(distance/15);
@@ -228,8 +229,8 @@ export function attachRooms(server,modelFootprints) {
       const ranked = [...room.players.entries()].sort((a,b) =>
         room.mode === 'score' ? b[1].score-a[1].score || b[1].distance-a[1].distance : b[1].distance-a[1].distance);
       if (!room.winner && room.mode === 'score' && elapsed >= scoreDuration) room.winner = ranked[0]?.[0];
-      const players = ranked.map(([id,{name,vehicle,color,distance,x,speed,steering,headlights,signal,score}]) =>
-        ({id,name,vehicle,color,distance,x,speed,steering,headlights,signal,score}));
+      const players = ranked.map(([id,{name,vehicle,color,distance,x,speed,steering,headlights,signal,backfireUntil,score}]) =>
+        ({id,name,vehicle,color,distance,x,speed,steering,headlights,signal,backfire:backfireUntil > now,score}));
       for (const [id,p] of room.players) {
         io.to(id).volatile.emit('room-state',{code:room.code,host:room.host,mode:formatModeLabel(room),
           raceDistance:room.raceDistance,maxPlayers:room.maxPlayers,region:room.region,isPublic:room.isPublic,
