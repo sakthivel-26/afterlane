@@ -13,9 +13,17 @@ export async function buildVercelOutput({ outDir = distDir, env = process.env } 
   await rm(outDir, { recursive: true, force: true });
   await cp(clientDir, outDir, { recursive: true });
 
+  // Copy Vercel Analytics module
+  const analyticsSrc = resolve(rootDir, 'node_modules/@vercel/analytics/dist/index.mjs');
+  const analyticsDest = resolve(outDir, '@vercel/analytics/index.mjs');
+  await mkdir(dirname(analyticsDest), { recursive: true });
+  await cp(analyticsSrc, analyticsDest);
+
   const offlineAssets = await buildOfflineManifest(clientDir, vendorDir);
+  // Add Vercel Analytics to offline assets
+  offlineAssets.push('/@vercel/analytics/index.mjs');
   const clientJsPaths = offlineAssets
-    .filter(p => p.startsWith('/') && !p.startsWith('/three/') && !p.startsWith('/socket.io/') && p.endsWith('.js'))
+    .filter(p => p.startsWith('/') && !p.startsWith('/three/') && !p.startsWith('/socket.io/') && !p.startsWith('/@vercel/') && p.endsWith('.js'))
     .map(p => p.slice(1));
   const threeDeps = await collectThreeDeps(clientDir, vendorDir, clientJsPaths);
 
