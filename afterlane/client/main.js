@@ -25,6 +25,7 @@ import { buildMissionMap, missions } from './missions.js';
 import { animateLightbar, createLightbar, createMissionActors } from './mission-actors.js';
 import { advanceFlight, createFlight, createLiftJets, flightRollAngle, startFlightRoll, toggleFlight, trafficClearance } from './flight.js';
 import { createDebugOverlay, debugToggles, dprOverride } from './debug.js';
+import { initAnalytics } from './analytics.js';
 
 const viewport = document.querySelector('#viewport');
 const intro = document.querySelector('#intro');
@@ -103,6 +104,9 @@ if (typeof window !== 'undefined') {
   window.addEventListener('offline', refreshModeStatus);
 }
 refreshModeStatus();
+
+// Initialize Vercel Web Analytics
+initAnalytics();
 
 let renderer;
 try {
