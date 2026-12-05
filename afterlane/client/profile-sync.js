@@ -1,7 +1,7 @@
 export const GUEST_PROFILE_KEY = 'afterlane-profile-v2';
 export const AUTH_MODE_KEY = 'afterlane-auth-mode';
 export const LAST_UID_KEY = 'afterlane-last-uid';
-export const LOGIN_GATE_KEY = 'afterlane-login-gate-v1';
+export const LOGIN_GATE_KEY = 'afterlane-login-gate-v2';
 
 const ALLOWED_CLOUD_FIELDS = [
   'driverName', 'balance', 'owned', 'selected', 'traffic', 'trafficBoosted',
@@ -245,10 +245,18 @@ export function createCloudAuth(callbacks = {}) {
       db = fsMod.getFirestore(app);
       await authMod.setPersistence(auth, authMod.browserLocalPersistence).catch(() => {});
       await authMod.getRedirectResult(auth).catch(() => null);
+      if (typeof auth.authStateReady === 'function') {
+        await auth.authStateReady().catch(() => {});
+      }
 
+      let resolvedInitialAuth = false;
       authMod.onAuthStateChanged(auth, user => {
+        resolvedInitialAuth = true;
         if (user) {
-          void handleSignedInUser(user);
+          void handleSignedInUser(user).finally(() => {
+            state.ready = true;
+            notify();
+          });
         } else {
           state.user = null;
           state.mode = 'guest';
@@ -256,12 +264,15 @@ export function createCloudAuth(callbacks = {}) {
           writeStorage(AUTH_MODE_KEY, 'guest');
           writeStorage(LAST_UID_KEY, null);
           callbacks.onGuestMode?.();
+          state.ready = true;
           notify();
         }
       });
-      state.ready = true;
-      notify();
+      if (!resolvedInitialAuth && auth.currentUser) {
+        void handleSignedInUser(auth.currentUser);
+      }
     } catch (err) {
+      // If offline or SDK fails while user already signed in previously, keep cached account mode instead of forcing login.
       state.ready = true;
       state.syncState = navigator.onLine === false ? 'offline' : 'error';
       state.error = formatAuthError(err);

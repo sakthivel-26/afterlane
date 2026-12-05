@@ -459,10 +459,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     if (loginScreen) loginScreen.hidden = true;
   }
   const hasChosenGate = () => {
-    try { return sessionStorage.getItem(LOGIN_GATE_KEY) === 'chosen'; } catch { return false; }
+    try { return Boolean(localStorage.getItem(LOGIN_GATE_KEY)); } catch { return false; }
   };
-  const markChosenGate = () => {
-    try { sessionStorage.setItem(LOGIN_GATE_KEY, 'chosen'); } catch {}
+  const markChosenGate = (mode = 'guest') => {
+    try { localStorage.setItem(LOGIN_GATE_KEY, mode); } catch {}
   };
   let initialGateResolved = false;
 
@@ -483,6 +483,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       if (authSyncBadge) {
         authSyncBadge.textContent = st.syncState === 'syncing' ? 'Syncing…' : st.syncState === 'offline' ? 'Offline cache' : st.syncState === 'error' ? 'Sync error' : 'Cloud synced';
       }
+      markChosenGate('firebase');
       hideLoginGate();
       initialGateResolved = true;
     } else {
@@ -510,7 +511,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       } else if (!settings.driverName && userObj?.displayName) {
         saveDriverNameSetting(userObj.displayName);
       }
-      markChosenGate();
+      markChosenGate('firebase');
       hideLoginGate();
       if (authDialog?.open) authDialog.close();
       return options.exportProfile();
@@ -587,7 +588,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       const enteredName = (gateNameInput?.value || '').trim().slice(0, 20);
       if (enteredName) saveDriverNameSetting(enteredName);
       await cloudAuth.continueAsGuest();
-      markChosenGate();
+      markChosenGate('guest');
       hideLoginGate();
       showToast('Guest mode · Saved on this device');
     });
@@ -595,32 +596,19 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   authSignOutGuestBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
       await cloudAuth.continueAsGuest();
-      markChosenGate();
+      markChosenGate('guest');
       authDialog?.close();
       showToast('Switched to Guest local storage');
     });
   });
-  authLogoutBtn?.addEventListener('click', () => {
-    void runAuthAction(async () => {
-      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
-      await cloudAuth.logOutToLogin();
-      showLoginGate();
-    });
-  });
-  authSwitchAccountBtn?.addEventListener('click', () => {
-    void runAuthAction(async () => {
-      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
-      await cloudAuth.logOutToLogin();
-      showLoginGate();
-    });
-  });
-  authOpenGateBtn?.addEventListener('click', () => {
-    void runAuthAction(async () => {
-      try { sessionStorage.removeItem(LOGIN_GATE_KEY); } catch {}
-      await cloudAuth.logOutToLogin();
-      showLoginGate();
-    });
-  });
+  const resetGateAndLogout = async () => {
+    try { localStorage.removeItem(LOGIN_GATE_KEY); } catch {}
+    await cloudAuth.logOutToLogin();
+    showLoginGate();
+  };
+  authLogoutBtn?.addEventListener('click', () => void runAuthAction(resetGateAndLogout));
+  authSwitchAccountBtn?.addEventListener('click', () => void runAuthAction(resetGateAndLogout));
+  authOpenGateBtn?.addEventListener('click', () => void runAuthAction(resetGateAndLogout));
   authSyncNowBtn?.addEventListener('click', () => {
     void runAuthAction(async () => {
       const ok = await cloudAuth.syncNow(options.exportProfile());
