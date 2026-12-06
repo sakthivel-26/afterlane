@@ -14,7 +14,7 @@ import { advanceRoute, districtAt, newRouteProgress, weatherAt } from './route.j
 import { buildSnow } from './snow.js';
 import { trafficLighting } from './traffic-lights.js';
 import { countryBirds } from './birds.js';
-import { bindChaseOrbit, chasePose } from './chase-camera.js';
+import { bindChaseOrbit, chasePose, createChaseWobbleState, stepChaseWobble } from './chase-camera.js';
 import { buildSuspension } from './suspension.js';
 import { wheelAnimator } from './wheel-motion.js';
 import { loadPlantKit } from './plants.js';
@@ -370,6 +370,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   let activeMission = null;
   let roadWet = 0, roadWetHold = 0, roadWetPeak = 0;
   let chaseHeading = roadYaw(distance), chaseLateral = x, chaseAltitude = 0, chaseZoom = 0;
+  const chaseWobbleState = createChaseWobbleState();
+  const chaseWobble = { sway: 0, lift: 0, roll: 0, pitch: 0 };
+  let cabinPitch = 0, cabinRoll = 0, cabinSway = 0;
   let lastTime = 0, lastGauge = -1, lastRunSave = 0;
   let soloDirty = false;
   const originalIntro = intro.querySelector('h1').innerHTML;
@@ -965,6 +968,8 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     chaseLateral = x;
     chaseAltitude = 0;
     chaseZoom = 0;
+    Object.assign(chaseWobbleState, { sway: 0, lift: 0, roll: 0, pitch: 0 });
+    cabinPitch = cabinRoll = cabinSway = 0;
     suspension.reset();
     traffic.reset(distance);
     actors.clear();
@@ -1596,7 +1601,15 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       object.visible=object===model.body || (object===liftJets && (flight.active || flight.height>.15)) || (object===playerLightbar && playerLightbar.visible) || (object===playerGlowGroup && playerGlowGroup.visible);
     }
     const tall = vehicle.type === 'SUV' ? .34 : vehicle.type === 'Sports car' ? -.10 : 0;
-    car.cabin.position.y = tall;
+    const speedFactor = playing ? T.MathUtils.smoothstep(Math.abs(speed), 3, 55) : 0;
+    const roadRollWobble = playing ? (Math.sin(now * .0054) * .008 + Math.sin(now * .0117) * .004) * speedFactor : 0;
+    const roadPitchWobble = playing ? (Math.sin(now * .0068 + 1.1) * .0036 + Math.cos(now * .0139) * .0018) * speedFactor : 0;
+    const roadHeadSway = playing ? (Math.sin(now * .0048 + .7) * .012 + Math.sin(now * .0099) * .005) * speedFactor : 0;
+    cabinPitch = T.MathUtils.damp(cabinPitch, suspension.pitch * .78 + roadPitchWobble, 10, dt);
+    cabinRoll = T.MathUtils.damp(cabinRoll, suspension.roll * .92 + roadRollWobble, 11, dt);
+    cabinSway = T.MathUtils.damp(cabinSway, -suspension.roll * .38 - yawRate * .022 + roadHeadSway, 10, dt);
+    car.cabin.position.y = tall - Math.abs(cabinPitch) * .04;
+    car.cabin.rotation.set(cabinPitch * .55, 0, cabinRoll * .68);
     car.cabinLight.intensity = settings.cabinLight === 'On' ? 2.4 : 0;
     const side = settings.driveSide === 'Left-hand drive' ? -1 : 1;
     if (mode === 0) car.pose(side,now,dt,gear,settings.transmission === 'Manual',vehicle,
@@ -1604,7 +1617,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     rig.updateMatrixWorld(true);
     car.cabin.visible = mode === 0;
     car.exterior.visible = mode !== 0;
-    const rawBob = playing ? Math.sin(now*.011)*Math.min(Math.abs(speed)/(mode===0 ? 8500 : 4200),mode===0 ? .0024 : .006) : 0;
+    const rawBob = playing ? Math.sin(now*.011)*Math.min(Math.abs(speed)/(mode===0 ? 9500 : 4200),mode===0 ? .0020 : .006) : 0;
     smoothBob = T.MathUtils.damp(smoothBob, rawBob, 14, dt);
     const bob = smoothBob;
     const targetZoom = !playing ? 0 : accelerating ? .42 : -.28;
@@ -1613,18 +1626,22 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     chaseLateral = T.MathUtils.damp(chaseLateral,x,16,dt);
     chaseAltitude = T.MathUtils.damp(chaseAltitude,flight.height,12,dt);
     if (mode === 0) {
-      eye.set(side*.385,1.397+bob+tall,.47);
-      aim.set(side*.24,.43+bob+tall*.55,-9.6);
+      eye.set(side*.385 + cabinSway, 1.397 + bob + tall - cabinPitch * .14, .47 + cabinPitch * .18);
+      aim.set(side*.24 + cabinSway * .55, .43 + bob + tall * .55 + cabinPitch * 7.8, -9.6);
       camera.position.copy(rig.localToWorld(eye));
       camera.lookAt(rig.localToWorld(aim));
-      camera.rotateZ(-steering*Math.min(Math.abs(speed)/650,.042));
+      camera.rotateZ(cabinRoll * .52 - steering * Math.min(Math.abs(speed) / 650, .032));
     } else if (mode === 1) {
       eye.set(0, Math.max(.92, size.height * .86) + bob, -size.length * .40);
       aim.set(0, Math.max(.75, size.height * .68), -14);
       camera.position.copy(rig.localToWorld(eye));
       camera.lookAt(rig.localToWorld(aim));
     } else {
-      chasePose(eye,aim,settings,size.height,bob*.35,chaseZoom);
+      stepChaseWobble(chaseWobbleState, now, speed, steering, suspensionLoad, playing, dt, chaseWobble);
+      chasePose(eye, aim, settings, size.height, bob * .35 + chaseWobble.lift, chaseZoom);
+      eye.x += chaseWobble.sway;
+      aim.y += chaseWobble.pitch * 4.5;
+      aim.x += chaseWobble.sway * .25;
       const cos = Math.cos(chaseHeading), sin = Math.sin(chaseHeading);
       const eyeX = eye.x, eyeZ = eye.z;
       camera.position.set(
@@ -1644,6 +1661,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
         -aimLateral*sin + aimZ*cos - aimX*sin,
       );
       camera.lookAt(aim);
+      camera.rotateZ(chaseWobble.roll);
     }
     rain.update(debugToggles.rain ? wet : 0,Math.abs(speed),dt,1.8+tall,quality);
     snow(isAndroidApp && quality === 'Low' ? false : snowy,speed,dt,now,1.8+tall);

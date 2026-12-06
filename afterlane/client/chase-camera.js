@@ -11,6 +11,35 @@ export function normalizeChaseControls(settings) {
   settings.chaseAngle = MathUtils.clamp(settings.chaseAngle,-60,60);
 }
 
+export function createChaseWobbleState() {
+  return { sway: 0, lift: 0, roll: 0, pitch: 0 };
+}
+
+export function stepChaseWobble(state, now, speed, steering, suspensionLoad, playing, dt, out) {
+  const absSpeed = Math.abs(speed);
+  const speedRatio = playing ? MathUtils.smoothstep(absSpeed, 2, 58) : 0;
+  const accelKick = playing ? MathUtils.clamp(suspensionLoad / 18, -1, 1) : 0;
+  const waveX = (Math.sin(now * .0045) * .085 + Math.sin(now * .0093 + .8) * .042) * speedRatio;
+  const waveY = (Math.sin(now * .0058 + .4) * .046 + Math.cos(now * .0119) * .022) * speedRatio;
+  const waveRoll = (Math.sin(now * .0049 + 1.3) * .014 + Math.sin(now * .0107) * .007) * speedRatio;
+
+  const targetSway = steering * speedRatio * .28 + waveX;
+  const targetLift = -accelKick * .075 * speedRatio + waveY;
+  const targetRoll = -steering * speedRatio * .038 + waveRoll;
+  const targetPitch = accelKick * .016 * speedRatio;
+
+  state.sway = MathUtils.damp(state.sway, targetSway, 7.5, dt);
+  state.lift = MathUtils.damp(state.lift, targetLift, 8.5, dt);
+  state.roll = MathUtils.damp(state.roll, targetRoll, 9.0, dt);
+  state.pitch = MathUtils.damp(state.pitch, targetPitch, 8.0, dt);
+
+  out.sway = state.sway;
+  out.lift = state.lift;
+  out.roll = state.roll;
+  out.pitch = state.pitch;
+  return out;
+}
+
 export function chasePose(eye,aim,settings,vehicleHeight,bob,distanceOffset=0) {
   const angle = MathUtils.degToRad(MathUtils.clamp(settings.chaseAngle,-60,60));
   const baseDistance = settings.chaseDistance + Math.max(0,vehicleHeight-1.42)*.65;

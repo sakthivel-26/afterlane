@@ -3,6 +3,8 @@ import { MathUtils } from 'three';
 export function buildSuspension() {
   let pitch = 0, roll = 0, pitchSpeed = 0, rollSpeed = 0;
   return {
+    get pitch() { return pitch; },
+    get roll() { return roll; },
     reset() { pitch = roll = pitchSpeed = rollSpeed = 0; },
     update(body,dt,acceleration,steering,speed,size,tallVehicle,groundedWheels=false) {
       const pitchTravel = tallVehicle ? .068 : .052;

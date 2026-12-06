@@ -14,6 +14,8 @@ import { buildTraffic } from '../client/traffic.js';
 import { advanceSyncedEntity, normalizeSocketUrl } from '../client/rooms.js';
 import { buildVercelOutput } from '../scripts/build-vercel.js';
 import { districtAt, routeCycleLength, weatherAt } from '../client/route.js';
+import { createChaseWobbleState, stepChaseWobble } from '../client/chase-camera.js';
+import { buildSuspension } from '../client/suspension.js';
 import { buildFirebaseConfig } from '../server/site-manifest.js';
 import { accountProfileKey, GUEST_PROFILE_KEY, hasMeaningfulProgress, mergeAccountProfiles } from '../client/profile-sync.js';
 
@@ -533,4 +535,22 @@ test('advanceSyncedEntity predicts remote vehicle motion monotonically between s
   advanceSyncedEntity(car, { station: 20, offset: -1.84, speed: 0 }, 2000, 0.016, 1064);
   assert.equal(car.station, 20);
   assert.equal(car.offset, -1.84);
+});
+
+test('cabin suspension getters and chase camera wobble respond dynamically to steering and acceleration', () => {
+  const susp = buildSuspension();
+  const body = { rotation: new T.Euler(), position: new T.Vector3() };
+  for (let i = 0; i < 12; i++) {
+    susp.update(body, 0.016, 8, 0.85, 32, { width: 1.9, length: 4.3 }, false, true);
+  }
+  assert.ok(susp.pitch > 0.01, `expected positive squat pitch under acceleration, got ${susp.pitch}`);
+  assert.ok(susp.roll > 0.01, `expected positive roll while steering at speed, got ${susp.roll}`);
+
+  const wobbleState = createChaseWobbleState();
+  const out = { sway: 0, lift: 0, roll: 0, pitch: 0 };
+  for (let i = 0; i < 12; i++) {
+    stepChaseWobble(wobbleState, 1000 + i * 16, 42, 0.9, 9, true, 0.016, out);
+  }
+  assert.ok(out.sway > 0.05, `expected outward chase sway while steering, got ${out.sway}`);
+  assert.ok(out.roll < -0.005, `expected camera banking roll tilt, got ${out.roll}`);
 });
