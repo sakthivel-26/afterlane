@@ -1602,14 +1602,14 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     }
     const tall = vehicle.type === 'SUV' ? .34 : vehicle.type === 'Sports car' ? -.10 : 0;
     const speedFactor = playing ? T.MathUtils.smoothstep(Math.abs(speed), 3, 55) : 0;
-    const roadRollWobble = playing ? (Math.sin(now * .0054) * .008 + Math.sin(now * .0117) * .004) * speedFactor : 0;
-    const roadPitchWobble = playing ? (Math.sin(now * .0068 + 1.1) * .0036 + Math.cos(now * .0139) * .0018) * speedFactor : 0;
-    const roadHeadSway = playing ? (Math.sin(now * .0048 + .7) * .012 + Math.sin(now * .0099) * .005) * speedFactor : 0;
-    cabinPitch = T.MathUtils.damp(cabinPitch, suspension.pitch * .78 + roadPitchWobble, 10, dt);
-    cabinRoll = T.MathUtils.damp(cabinRoll, suspension.roll * .92 + roadRollWobble, 11, dt);
-    cabinSway = T.MathUtils.damp(cabinSway, -suspension.roll * .38 - yawRate * .022 + roadHeadSway, 10, dt);
-    car.cabin.position.y = tall - Math.abs(cabinPitch) * .04;
-    car.cabin.rotation.set(cabinPitch * .55, 0, cabinRoll * .68);
+    const roadRollWobble = playing ? (Math.sin(now * .0058) * .016 + Math.sin(now * .0127) * .008) * speedFactor : 0;
+    const roadPitchWobble = playing ? (Math.sin(now * .0072 + 1.1) * .0062 + Math.cos(now * .0145) * .0030) * speedFactor : 0;
+    const roadHeadSway = playing ? (Math.sin(now * .0051 + .7) * .020 + Math.sin(now * .0108) * .009) * speedFactor : 0;
+    cabinPitch = T.MathUtils.damp(cabinPitch, suspension.pitch * .92 + roadPitchWobble, 9.5, dt);
+    cabinRoll = T.MathUtils.damp(cabinRoll, suspension.roll * 1.15 + roadRollWobble, 10.5, dt);
+    cabinSway = T.MathUtils.damp(cabinSway, -suspension.roll * .48 - yawRate * .028 + roadHeadSway, 9.5, dt);
+    car.cabin.position.y = tall - Math.abs(cabinPitch) * .045;
+    car.cabin.rotation.set(cabinPitch * .72, 0, cabinRoll * .92);
     car.cabinLight.intensity = settings.cabinLight === 'On' ? 2.4 : 0;
     const side = settings.driveSide === 'Left-hand drive' ? -1 : 1;
     if (mode === 0) car.pose(side,now,dt,gear,settings.transmission === 'Manual',vehicle,
@@ -1626,11 +1626,11 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     chaseLateral = T.MathUtils.damp(chaseLateral,x,16,dt);
     chaseAltitude = T.MathUtils.damp(chaseAltitude,flight.height,12,dt);
     if (mode === 0) {
-      eye.set(side*.385 + cabinSway, 1.397 + bob + tall - cabinPitch * .14, .47 + cabinPitch * .18);
-      aim.set(side*.24 + cabinSway * .55, .43 + bob + tall * .55 + cabinPitch * 7.8, -9.6);
+      eye.set(side*.385 + cabinSway, 1.397 + bob + tall - cabinPitch * .16, .47 + cabinPitch * .20);
+      aim.set(side*.24 + cabinSway * .65, .43 + bob + tall * .55 + cabinPitch * 9.5, -9.6);
       camera.position.copy(rig.localToWorld(eye));
       camera.lookAt(rig.localToWorld(aim));
-      camera.rotateZ(cabinRoll * .52 - steering * Math.min(Math.abs(speed) / 650, .032));
+      camera.rotateZ(cabinRoll * .78 - steering * Math.min(Math.abs(speed) / 650, .036));
     } else if (mode === 1) {
       eye.set(0, Math.max(.92, size.height * .86) + bob, -size.length * .40);
       aim.set(0, Math.max(.75, size.height * .68), -14);
@@ -1713,14 +1713,17 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
         playerTailGlows[i].scale.set(.98 * brakeBoost, .70 * brakeBoost, 1);
       }
     }
+    const manualMode = settings.transmission === 'Manual';
     const acceleration = dt > 0 ? (Math.abs(speed)-Math.abs(previous.speed))/dt : 0;
-    const didPop = audio.update(playing,rpm,wet,Math.abs(speed),settings.audio==='Muted',vehicle,engineLoad,acceleration,gear);
+    const didPop = audio.update(playing,rpm,wet,Math.abs(speed),settings.audio==='Muted',vehicle,engineLoad,acceleration,gear,manualMode);
+    const manualRedlineSparks = playing && !vehicle.electric && manualMode && gear >= 1 && accelerating && rpm >= vehicle.engine.redline * .90;
     const revSurge = playing && !vehicle.electric && ((gear > lastGear && gear > 1) || (accelerating && rpm > vehicle.engine.redline * .85));
     if (didPop) playerBackfire = 1;
-    else if (revSurge) playerBackfire = Math.max(playerBackfire, .85);
+    else if (manualRedlineSparks) playerBackfire = Math.max(playerBackfire, .92);
+    else if (revSurge) playerBackfire = Math.max(playerBackfire, .80);
     playerBackfire = Math.max(0, playerBackfire - dt * 4.2);
     if (playerGlowGroup.visible) {
-      playerExhaust.update(vehicle.electric ? 0 : playerBackfire, size.width * .28, size.length * .50, .24, now);
+      playerExhaust.update(vehicle.electric ? 0 : playerBackfire, size.width * .28, size.length * .50, .24, now, dt);
     }
     if (playing) {
       if (!vehicle.electric && gear !== lastGear) audio.tick(140,.13,.13,'triangle');

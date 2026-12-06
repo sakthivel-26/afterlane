@@ -14,7 +14,7 @@ export function exhaustUnderLoad(engine,rpm,load,acceleration) {
 }
 
 export function drivingAudio() {
-  let context, engine, resonance, sub, motorFilter, engineGain, rainGain, filter, master, popBuffer, thunderBuffer;
+  let context, engine, resonance, sub, motorFilter, engineGain, rainGain, filter, master, popBuffer, thunderBuffers;
   let tone = '', nextPop = 0, lastHeavy = -Infinity, previousGear = 0, previousLoad = 0, drivingCar = '';
   let waves;
   let currentCar='', runningSamples=[], audition=null;
@@ -63,21 +63,47 @@ export function drivingAudio() {
         const thump = Math.sin(2*Math.PI*(122*t-123*t*t))*Math.exp(-t*32)*.43;
         pulse[i] = Math.min(1,t*1500)*(crack+thump);
       }
-      thunderBuffer = context.createBuffer(1, Math.ceil(context.sampleRate * 3.4), context.sampleRate);
-      const thunderSamples = thunderBuffer.getChannelData(0);
-      let brown = 0, brownLow = 0;
-      for (let i = 0; i < thunderSamples.length; i++) {
-        const t = i / context.sampleRate;
-        const white = Math.random() * 2 - 1;
-        brown = (brown + 0.035 * white) / 1.035;
-        brownLow = (brownLow + 0.012 * white) / 1.012;
-        const snap = Math.exp(-t * 18) * white * 0.62;
-        const primaryRoll = Math.exp(-Math.max(0, t - 0.05) * 1.15) * (brown * 3.4 + brownLow * 4.8);
-        const echoRoll = t > 0.65 ? Math.exp(-(t - 0.65) * 1.35) * (brown * 2.2 + brownLow * 3.6) * 0.72 : 0;
-        const fadeIn = Math.min(1, t * 80);
-        const fadeOut = Math.min(1, Math.max(0, (3.4 - t) * 2.2));
-        thunderSamples[i] = Math.max(-1, Math.min(1, fadeIn * fadeOut * (snap + primaryRoll + echoRoll)));
-      }
+      thunderBuffers = [0, 1, 2].map(variant => {
+        const dur = 5.4;
+        const len = Math.ceil(context.sampleRate * dur);
+        const buf = context.createBuffer(1, len, context.sampleRate);
+        const out = buf.getChannelData(0);
+        // Three cascaded lowpass/pink stages keep noise rich & deep with zero electrical white-noise buzz.
+        let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, subRumble = 0;
+        const p1 = variant * 1.9 + .4;
+        const p2 = variant * 2.7 + 1.2;
+        const burstCenter = .28 + variant * .09;
+        for (let i = 0; i < len; i++) {
+          const t = i / context.sampleRate;
+          const white = Math.random() * 2 - 1;
+          // 5-band pink/brown cascade
+          b0 = .99765 * b0 + white * .099046;
+          b1 = .96300 * b1 + white * .2965164;
+          b2 = .57000 * b2 + white * 1.0526913;
+          const pink = (b0 + b1 + b2 + white * .1848) * .16;
+          b3 = b3 * .985 + pink * .015;
+          b4 = b4 * .994 + b3 * .006;
+          subRumble = subRumble * .9975 + b4 * .0025;
+
+          // Deep atmospheric strike pressure boom (26-65 Hz downward sweep, zero harsh crack)
+          const clapEnv = Math.exp(-Math.max(0, t - .02) * 14) * Math.min(1, t * 70);
+          const boomWave = Math.sin(2 * Math.PI * (52 * t - 18 * Math.min(t, .45) * Math.min(t, .45))) * clapEnv * .48;
+
+          // Organic multi-swelling cloud roll + secondary distant booms
+          const rollWave = .58 + .42 * Math.sin(t * 2.9 + p1) * Math.cos(t * 1.45 + p2);
+          const surge1 = Math.exp(-Math.pow((t - .16) / .38, 2)) * 1.15;
+          const surge2 = Math.exp(-Math.pow((t - burstCenter - .72) / .65, 2)) * .88;
+          const surge3 = Math.exp(-Math.pow((t - 2.05 - variant * .18) / .95, 2)) * .62;
+          const surge4 = Math.exp(-Math.pow((t - 3.45) / 1.15, 2)) * .38;
+          const rollEnv = Math.min(1, t * 22) * (.18 * Math.exp(-t * .55) + surge1 + surge2 + surge3 + surge4) * rollWave;
+
+          const body = (b3 * 2.8 + b4 * 7.5 + subRumble * 12.0) * rollEnv;
+          const crackTail = pink * .36 * Math.exp(-Math.max(0, t - .03) * 7.5) * Math.min(1, t * 65);
+          const fadeOut = Math.min(1, Math.max(0, (dur - t) * 1.6));
+          out[i] = Math.tanh((boomWave + crackTail + body) * .92) * fadeOut;
+        }
+        return buf;
+      });
     }
     context.resume().catch(() => {});
   }
@@ -149,23 +175,59 @@ export function drivingAudio() {
   }
 
   function thunder(strength = 1) {
-    if (!context || context.state !== 'running' || !thunderBuffer) return;
+    if (!context || context.state !== 'running' || !thunderBuffers?.length) return;
     const time = context.currentTime;
+    const primaryBuf = thunderBuffers[Math.floor(Math.random() * thunderBuffers.length)];
+    const echoBuf = thunderBuffers[(thunderBuffers.indexOf(primaryBuf) + 1) % thunderBuffers.length];
+
     const boom = context.createBufferSource();
     const lp = context.createBiquadFilter();
+    const shelf = context.createBiquadFilter();
     const gain = context.createGain();
-    boom.buffer = thunderBuffer;
-    boom.playbackRate.value = 0.90 + Math.random() * 0.18;
+    boom.buffer = primaryBuf;
+    boom.playbackRate.value = 0.86 + Math.random() * 0.22;
     lp.type = 'lowpass';
-    lp.Q.value = 0.8;
-    lp.frequency.setValueAtTime(920, time);
-    lp.frequency.exponentialRampToValueAtTime(140, time + 0.55);
-    lp.frequency.exponentialRampToValueAtTime(68, time + 3.2);
-    gain.gain.setValueAtTime(0.01, time);
-    gain.gain.linearRampToValueAtTime(0.95 * strength, time + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.008, time + 3.3);
-    boom.connect(lp).connect(gain).connect(master);
+    lp.Q.value = 0.65;
+    lp.frequency.setValueAtTime(360, time);
+    lp.frequency.exponentialRampToValueAtTime(135, time + 0.85);
+    lp.frequency.exponentialRampToValueAtTime(58, time + 4.9);
+    shelf.type = 'lowshelf';
+    shelf.frequency.value = 95;
+    shelf.gain.value = 7.5;
+    gain.gain.setValueAtTime(0.005, time);
+    gain.gain.linearRampToValueAtTime(1.05 * strength, time + 0.055);
+    gain.gain.exponentialRampToValueAtTime(0.006, time + 5.2);
+    boom.connect(lp).connect(shelf).connect(gain).connect(master);
     boom.start(time);
+
+    // Delayed secondary cloud-echo layer for spatial depth
+    const echo = context.createBufferSource();
+    const echoLp = context.createBiquadFilter();
+    const echoGain = context.createGain();
+    echo.buffer = echoBuf;
+    echo.playbackRate.value = 0.78 + Math.random() * 0.14;
+    echoLp.type = 'lowpass';
+    echoLp.Q.value = 0.7;
+    echoLp.frequency.setValueAtTime(180, time + 0.28);
+    echoLp.frequency.exponentialRampToValueAtTime(52, time + 5.0);
+    echoGain.gain.setValueAtTime(0.001, time + 0.28);
+    echoGain.gain.linearRampToValueAtTime(0.45 * strength, time + 0.52);
+    echoGain.gain.exponentialRampToValueAtTime(0.004, time + 5.3);
+    echo.connect(echoLp).connect(echoGain).connect(master);
+    echo.start(time + 0.28);
+
+    // Deep atmospheric sub-bass chest thump
+    const thump = context.createOscillator();
+    const thumpGain = context.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(48, time);
+    thump.frequency.exponentialRampToValueAtTime(22, time + 0.65);
+    thumpGain.gain.setValueAtTime(0.001, time);
+    thumpGain.gain.linearRampToValueAtTime(0.38 * strength, time + 0.03);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, time + 0.75);
+    thump.connect(thumpGain).connect(master);
+    thump.start(time);
+    thump.stop(time + 0.78);
   }
 
   return {
@@ -175,7 +237,7 @@ export function drivingAudio() {
       if (context) audition={vehicle,time:context.currentTime};
     },
     stopPreview() { audition=null; },
-    update(active,rpm,wet,speed,muted,vehicle,load,acceleration,gear) {
+    update(active,rpm,wet,speed,muted,vehicle,load,acceleration,gear,manualMode=false) {
       if (!context) return;
       const time = context.currentTime;
       if (audition) {
@@ -225,12 +287,14 @@ export function drivingAudio() {
       const upshift = previousGear>0 && gear>previousGear;
       const lift = previousLoad>.35 && load<.25;
       const afterfire = time-lastHeavy<.58 && (upshift||lift);
+      const redlineActive = !vehicle.electric && load>.45 && rpm>=profile.redline*(manualMode ? .90 : .95);
       const underLoad = exhaustUnderLoad(profile,rpm,load,acceleration) && rpm>profile.redline*.88;
       let didPop = false;
-      if (active && !audition && !muted && profile.pop && time>=nextPop && (afterfire||underLoad)) {
-        pop(profile,afterfire ? .79 : .44,time);
-        if (afterfire && profile.tone!=='crossplane') pop(profile,.28,time+.073);
-        nextPop=time+(afterfire ? .42 : 1.1);
+      if (active && !audition && !muted && (profile.pop || redlineActive) && time>=nextPop && (afterfire||underLoad||redlineActive)) {
+        const popGain = afterfire ? .82 : redlineActive ? (.56 + Math.random() * .26) : .44;
+        pop(profile,popGain,time);
+        if ((afterfire || redlineActive) && profile.tone!=='crossplane') pop(profile,.28,time+.068);
+        nextPop=time+(redlineActive ? (.11 + Math.random() * .07) : afterfire ? .38 : .95);
         didPop = true;
       }
       previousGear=gear;

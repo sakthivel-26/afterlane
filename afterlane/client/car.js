@@ -25,18 +25,19 @@ export function mesh(parent, geometry, material, x, y, z) {
   return part;
 }
 
-/** Create animated dual exhaust backfire flame cones behind a vehicle's rear bumper. */
+/** Create animated dual exhaust backfire jet flashes and real-time bouncing spark particles. */
 export function createExhaustFlames(parent) {
   const flameGroup = group(parent);
+  flameGroup.userData.noBatch = true;
   flameGroup.visible = false;
-  const outerGeo = new T.ConeGeometry(.085, .52, 10);
-  outerGeo.translate(0, .26, 0);
+  const outerGeo = new T.ConeGeometry(.065, .36, 10);
+  outerGeo.translate(0, .18, 0);
   outerGeo.rotateX(Math.PI / 2);
-  const innerGeo = new T.ConeGeometry(.044, .32, 10);
-  innerGeo.translate(0, .16, 0);
+  const innerGeo = new T.ConeGeometry(.032, .24, 10);
+  innerGeo.translate(0, .12, 0);
   innerGeo.rotateX(Math.PI / 2);
   const outerMat = new T.MeshBasicMaterial({
-    color: 0xff5a16,
+    color: 0xff6218,
     transparent: true,
     opacity: .88,
     blending: T.AdditiveBlending,
@@ -44,7 +45,7 @@ export function createExhaustFlames(parent) {
     toneMapped: false,
   });
   const innerMat = new T.MeshBasicMaterial({
-    color: 0xffeaa6,
+    color: 0xb6e8ff,
     transparent: true,
     opacity: .95,
     blending: T.AdditiveBlending,
@@ -54,32 +55,140 @@ export function createExhaustFlames(parent) {
   const pipes = [-1, 1].map(side => {
     const outer = mesh(flameGroup, outerGeo, outerMat, side * .45, .25, 2.08);
     const inner = mesh(flameGroup, innerGeo, innerMat, side * .45, .25, 2.08);
+    outer.userData.noBatch = inner.userData.noBatch = true;
     return { side, outer, inner };
   });
+
+  const SPARK_COUNT = 36;
+  const sparkGeo = new T.BoxGeometry(.016, .016, .22);
+  const sparkMat = new T.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: .95,
+    blending: T.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const sparks = new T.InstancedMesh(sparkGeo, sparkMat, SPARK_COUNT);
+  sparks.frustumCulled = false;
+  sparks.count = 0;
+  sparks.userData.noBatch = true;
+  sparks.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  const sparkColor = new T.Color(0xfff4c2);
+  sparks.setColorAt(0, sparkColor);
+  if (sparks.instanceColor) sparks.instanceColor.setUsage(T.DynamicDrawUsage);
+  flameGroup.add(sparks);
+
+  const sx = new Float32Array(SPARK_COUNT);
+  const sy = new Float32Array(SPARK_COUNT);
+  const sz = new Float32Array(SPARK_COUNT);
+  const svx = new Float32Array(SPARK_COUNT);
+  const svy = new Float32Array(SPARK_COUNT);
+  const svz = new Float32Array(SPARK_COUNT);
+  const slife = new Float32Array(SPARK_COUNT);
+  const smax = new Float32Array(SPARK_COUNT);
+  const sparkObj = new T.Object3D();
+  let nextSpark = 0, lastNow = 0, spawnCarry = 0;
+
+  function spawnSpark(px, py, pz, boost) {
+    const idx = nextSpark;
+    nextSpark = (nextSpark + 1) % SPARK_COUNT;
+    sx[idx] = px + (Math.random() - .5) * .04;
+    sy[idx] = py + (Math.random() - .5) * .03;
+    sz[idx] = pz + .05;
+    svx[idx] = (Math.random() - .5) * (2.6 + boost * 1.4);
+    svy[idx] = .55 + Math.random() * (2.6 + boost * 1.3);
+    svz[idx] = 6.5 + Math.random() * (10.5 + boost * 6.5);
+    const maxL = .18 + Math.random() * .26;
+    slife[idx] = maxL;
+    smax[idx] = maxL;
+  }
+
   return {
     group: flameGroup,
-    update(intensity, halfW, halfL, pipeY, now) {
-      const show = intensity > .02;
-      flameGroup.visible = show;
-      if (!show) return;
-      const flicker = .78 + .42 * Math.sin(now * .085) * Math.cos(now * .053);
-      const len = Math.max(.35, intensity * flicker * 1.25);
-      const width = .75 + intensity * .45;
-      outerMat.opacity = Math.min(.95, .35 + intensity * .65);
-      innerMat.opacity = Math.min(1, .45 + intensity * .55);
-      for (const p of pipes) {
-        const px = p.side * halfW;
-        p.outer.position.set(px, pipeY, halfL);
-        p.inner.position.set(px, pipeY, halfL);
-        p.outer.scale.set(width, width, len);
-        p.inner.scale.set(width * .9, width * .9, len * .88);
+    update(intensity, halfW, halfL, pipeY, now, dtOverride = 0) {
+      const dt = dtOverride > 0
+        ? Math.min(dtOverride, .05)
+        : (lastNow > 0 ? Math.min(.05, Math.max(.004, (now - lastNow) / 1000)) : .016);
+      lastNow = now;
+
+      const flashOn = intensity > .08;
+      if (flashOn) {
+        const flicker = .62 + .55 * Math.sin(now * .115) * Math.cos(now * .073);
+        const len = Math.max(.22, intensity * flicker * 1.05);
+        const width = .65 + intensity * .42;
+        outerMat.opacity = Math.min(.92, .22 + intensity * .72);
+        innerMat.opacity = Math.min(1, .30 + intensity * .70);
+        for (const p of pipes) {
+          const px = p.side * halfW;
+          p.outer.visible = p.inner.visible = true;
+          p.outer.position.set(px, pipeY, halfL);
+          p.inner.position.set(px, pipeY, halfL);
+          p.outer.scale.set(width, width, len);
+          p.inner.scale.set(width * .92, width * .92, len * .82);
+        }
+      } else {
+        for (const p of pipes) p.outer.visible = p.inner.visible = false;
       }
+
+      if (intensity > .24) {
+        spawnCarry += dt * (34 + intensity * 72);
+        let toSpawn = Math.min(10, Math.floor(spawnCarry));
+        spawnCarry -= toSpawn;
+        while (toSpawn-- > 0) {
+          const pipeSide = Math.random() < .5 ? -1 : 1;
+          spawnSpark(pipeSide * halfW, pipeY, halfL, intensity);
+        }
+      } else {
+        spawnCarry = 0;
+      }
+
+      let activeCount = 0;
+      for (let i = 0; i < SPARK_COUNT; i++) {
+        if (slife[i] <= 0) continue;
+        slife[i] -= dt;
+        if (slife[i] <= 0) continue;
+        svy[i] -= 10.5 * dt;
+        svx[i] *= Math.max(0, 1 - 1.6 * dt);
+        svz[i] *= Math.max(0, 1 - .9 * dt);
+        sx[i] += svx[i] * dt;
+        sy[i] += svy[i] * dt;
+        sz[i] += svz[i] * dt;
+        if (sy[i] < .025) {
+          sy[i] = .025;
+          svy[i] = Math.abs(svy[i]) * .42 + .35;
+          svz[i] *= .84;
+        }
+        const t = Math.max(0, Math.min(1, slife[i] / smax[i]));
+        sparkObj.position.set(sx[i], sy[i], sz[i]);
+        sparkObj.lookAt(sx[i] + svx[i] * .05, sy[i] + svy[i] * .05, sz[i] + svz[i] * .05);
+        const speedMag = Math.hypot(svx[i], svy[i], svz[i]);
+        sparkObj.scale.set(.5 + t * .75, .5 + t * .75, Math.max(.35, speedMag * .095 * t));
+        sparkObj.updateMatrix();
+        sparks.setMatrixAt(activeCount, sparkObj.matrix);
+        sparkColor.setRGB(
+          .82 + .18 * t,
+          .14 + .78 * (t * t),
+          .02 + .65 * (t * t * t),
+        );
+        sparks.setColorAt(activeCount, sparkColor);
+        activeCount++;
+      }
+
+      sparks.count = activeCount;
+      if (activeCount > 0) {
+        sparks.instanceMatrix.needsUpdate = true;
+        if (sparks.instanceColor) sparks.instanceColor.needsUpdate = true;
+      }
+      flameGroup.visible = flashOn || activeCount > 0;
     },
     dispose() {
       outerGeo.dispose();
       innerGeo.dispose();
       outerMat.dispose();
       innerMat.dispose();
+      sparkGeo.dispose();
+      sparkMat.dispose();
     },
   };
 }

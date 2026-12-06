@@ -680,7 +680,7 @@ export function connectRooms(scene, settings, hooks) {
           car.flameLevel = Math.max(car.flameLevel, entry.backfire ? 1 : .82);
         }
         car.flameLevel = Math.max(0, car.flameLevel - dt * 4.5);
-        car.exhaust.update(car.flameLevel, car.exhaustSpec.halfW, car.exhaustSpec.halfL, .24, now);
+        car.exhaust.update(car.flameLevel, car.exhaustSpec.halfW, car.exhaustSpec.halfL, .24, now, dt);
       }
     }
   }

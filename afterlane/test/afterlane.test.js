@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { io as createSocketClient } from 'socket.io-client';
 import * as T from 'three';
 
-import { prepareVehicleModel } from '../client/car.js';
+import { createExhaustFlames, prepareVehicleModel } from '../client/car.js';
 import { hasAsset, loadCachedModel } from '../client/model-cache.js';
 import { buildTraffic } from '../client/traffic.js';
 import { advanceSyncedEntity, normalizeSocketUrl } from '../client/rooms.js';
@@ -553,4 +553,24 @@ test('cabin suspension getters and chase camera wobble respond dynamically to st
   }
   assert.ok(out.sway > 0.05, `expected outward chase sway while steering, got ${out.sway}`);
   assert.ok(out.roll < -0.005, `expected camera banking roll tilt, got ${out.roll}`);
+});
+
+test('createExhaustFlames emits glowing spark splash particles at redline and decays cleanly', () => {
+  const parent = new T.Group();
+  const exhaust = createExhaustFlames(parent);
+  assert.equal(exhaust.group.visible, false);
+  for (let f = 0; f < 5; f++) {
+    exhaust.update(0.95, 0.52, 2.1, 0.24, 1000 + f * 16, 0.016);
+  }
+  const sparksMesh = exhaust.group.children.find(c => c.isInstancedMesh);
+  assert.ok(sparksMesh, 'expected InstancedMesh spark pool inside exhaust flame group');
+  assert.ok(sparksMesh.count > 0, `expected spark particles spawned at high intensity, got ${sparksMesh.count}`);
+  assert.equal(exhaust.group.visible, true);
+
+  for (let f = 0; f < 40; f++) {
+    exhaust.update(0, 0.52, 2.1, 0.24, 1100 + f * 20, 0.02);
+  }
+  assert.equal(sparksMesh.count, 0);
+  assert.equal(exhaust.group.visible, false);
+  exhaust.dispose();
 });
