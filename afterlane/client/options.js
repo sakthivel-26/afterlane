@@ -225,7 +225,7 @@ export function buildOptions(pause, trafficChanged, garageActions) {
     content.append(controls);
     range('Traffic vehicles','traffic',0,40,'',trafficChanged);
     range('Steering sensitivity','steeringSensitivity',65,150,'%',null,5);
-    select('Weather','weather',['Clear Day','Dynamic','Clear Night','Light rain','Heavy rain','Rainy Night','Thunderstorm']);
+    select('Weather','weather',['Thunderstorm','Dynamic','Morning','Clear Day','Evening Sunset','Clear Night','Rainy Night','Light rain','Heavy rain']);
     select('Wipers','wipers',['Auto','Fast','Off']);
     select('Cabin light','cabinLight',['On','Off']);
     select('Driver cigarette','cigarette',['Off','On']);

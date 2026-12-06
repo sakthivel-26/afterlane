@@ -128,14 +128,14 @@ export function trafficLighting(scene,visitTraffic) {
       if (wet>0 && Math.abs(gap)<92) nearby.push(car);
     });
     nearby.sort((a,b)=>Math.abs(a.station-distance)-Math.abs(b.station-distance));
-    material.opacity = wet*(.69-daylight*.42);
+    material.opacity = wet*(.28-daylight*.18);
     for (const car of nearby) {
       if (count+4>capacity) break;
-      const tailBrightness = cabin && car.station>distance ? .60 : .90;
+      const tailBrightness = cabin && car.station>distance ? .42 : .58;
       for (const side of [-1,1]) {
         const x = side*car.width*.32;
-        streak(count++,car,x,car.length/2+2.05,.51,4.6,tailColor,tailBrightness);
-        if (car.headlights!==false) streak(count++,car,x,-car.length/2-2.9,.75,5.8,headColor,.66);
+        streak(count++,car,x,car.length/2+1.65,.38,2.9,tailColor,tailBrightness);
+        if (car.headlights!==false) streak(count++,car,x,-car.length/2-2.2,.52,3.6,headColor,.42);
       }
     }
     streaks.count = count;

@@ -11,9 +11,9 @@ import * as T from 'three';
 import { prepareVehicleModel } from '../client/car.js';
 import { hasAsset, loadCachedModel } from '../client/model-cache.js';
 import { buildTraffic } from '../client/traffic.js';
-import { normalizeSocketUrl } from '../client/rooms.js';
+import { advanceSyncedEntity, normalizeSocketUrl } from '../client/rooms.js';
 import { buildVercelOutput } from '../scripts/build-vercel.js';
-import { districtAt, routeCycleLength } from '../client/route.js';
+import { districtAt, routeCycleLength, weatherAt } from '../client/route.js';
 import { buildFirebaseConfig } from '../server/site-manifest.js';
 import { accountProfileKey, GUEST_PROFILE_KEY, hasMeaningfulProgress, mergeAccountProfiles } from '../client/profile-sync.js';
 
@@ -479,4 +479,58 @@ test('buildFirebaseConfig parses JSON or individual env vars and keeps Guest/Acc
   assert.equal(pushed.shouldPush, true);
   assert.equal(pushed.profile.balance, 3200);
   assert.equal(hasMeaningfulProgress(wipedLocal), false);
+});
+
+test('weatherAt exposes Morning yellowish sky, Evening Sunset red sky, and multi-phase Dynamic cycles', () => {
+  const morning = weatherAt(0, 'Morning');
+  assert.equal(morning.weather, 'Clear');
+  assert.equal(morning.morningGlow, 1);
+  assert.equal(morning.eveningGlow, 0);
+
+  const evening = weatherAt(0, 'Evening Sunset');
+  assert.equal(evening.weather, 'Clear');
+  assert.equal(evening.eveningGlow, 1);
+  assert.equal(evening.morningGlow, 0);
+
+  const night = weatherAt(0, 'Clear Night');
+  assert.equal(night.daylight, 0);
+
+  let sawMorning = false;
+  let sawEvening = false;
+  for (let s = 0; s < 360; s += 5) {
+    const dyn = weatherAt(s, 'Dynamic');
+    if (dyn.morningGlow > 0.5) sawMorning = true;
+    if (dyn.eveningGlow > 0.5) sawEvening = true;
+  }
+  assert.equal(sawMorning, true);
+  assert.equal(sawEvening, true);
+});
+
+test('advanceSyncedEntity predicts remote vehicle motion monotonically between snapshots without jitter', () => {
+  const car = {
+    station: 100,
+    offset: 1.84,
+    displaySpeed: 30,
+    latVel: 0,
+    snapNow: 1000,
+    snapReceivedAt: 1000,
+    snapStation: 100,
+    snapOffset: 1.84,
+    snapSpeed: 30,
+  };
+  const entry = { station: 100, offset: 1.84, speed: 30 };
+  // Step 3 consecutive 16ms frames before the next server packet arrives (no backward snap!).
+  let prev = car.station;
+  for (let f = 1; f <= 3; f++) {
+    const t = 1000 + f * 16;
+    advanceSyncedEntity(car, entry, 1000, 0.016, t);
+    assert.ok(car.station > prev, `expected forward motion on frame ${f}, got ${car.station} <= ${prev}`);
+    prev = car.station;
+  }
+  assert.ok(Math.abs(car.station - (100 + 30 * 0.048)) < 0.05);
+
+  // Sudden large jump (>18m) snaps cleanly for crash/respawn reset.
+  advanceSyncedEntity(car, { station: 20, offset: -1.84, speed: 0 }, 2000, 0.016, 1064);
+  assert.equal(car.station, 20);
+  assert.equal(car.offset, -1.84);
 });

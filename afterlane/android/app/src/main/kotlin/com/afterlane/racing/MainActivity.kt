@@ -59,9 +59,10 @@ class MainActivity : ComponentActivity() {
   private var fallbackStarted = false
   private var destroyed = false
 
-  private val originUrl = "https://afterlane.onrender.com"
-  private val gameUrl = "https://afterlane.onrender.com/"
-  private val assetLinksUrl = "https://afterlane.onrender.com/.well-known/assetlinks.json"
+  private val originUrl = "https://afterlane.vercel.app"
+  private val gameUrl = "https://afterlane.vercel.app/"
+  private val assetLinksUrl = "https://afterlane.vercel.app/.well-known/assetlinks.json"
+  private val socketWarmupUrl = "https://afterlane.onrender.com/healthz"
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -96,7 +97,7 @@ class MainActivity : ComponentActivity() {
     }
 
     statusText = TextView(this).apply {
-      text = "Connecting to Route 07… (first server wake may take ~30s)"
+      text = "Loading Route 07…"
       textSize = 14f
       setTextColor(Color.parseColor("#C9D3D9"))
       gravity = Gravity.CENTER
@@ -139,7 +140,7 @@ class MainActivity : ComponentActivity() {
           return
         }
         wv.evaluateJavascript(
-          "window.__afterlane && (window.__afterlane().playing || document.querySelector('dialog[open],body.editing-controls'))"
+          "Boolean(window.__afterlane && (window.__afterlane().playing || document.querySelector('dialog[open],body.editing-controls')))"
         ) { active ->
           if (active == "true") {
             wv.dispatchKeyEvent(
@@ -168,7 +169,23 @@ class MainActivity : ComponentActivity() {
     retryButton.visibility = View.GONE
     progressBar.visibility = View.VISIBLE
     progressBar.isIndeterminate = true
-    statusText.text = "Connecting to Route 07… (first server wake may take ~30s)"
+    statusText.text = "Loading Route 07…"
+
+    Thread {
+      var warmConn: HttpURLConnection? = null
+      try {
+        warmConn = (URL(socketWarmupUrl).openConnection() as HttpURLConnection).apply {
+          connectTimeout = 5_000
+          readTimeout = 5_000
+          useCaches = false
+          requestMethod = "GET"
+        }
+        warmConn.responseCode
+      } catch (_: Exception) {
+      } finally {
+        warmConn?.disconnect()
+      }
+    }.start()
 
     if (fallbackStarted && webView != null) {
       progressBar.isIndeterminate = false
@@ -183,8 +200,8 @@ class MainActivity : ComponentActivity() {
       var conn: HttpURLConnection? = null
       try {
         conn = (URL(assetLinksUrl).openConnection() as HttpURLConnection).apply {
-          connectTimeout = 40_000
-          readTimeout = 40_000
+          connectTimeout = 8_000
+          readTimeout = 8_000
           useCaches = false
           requestMethod = "GET"
         }
@@ -380,19 +397,25 @@ class MainActivity : ComponentActivity() {
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
           val url = request?.url ?: return false
+          val scheme = url.scheme?.lowercase() ?: ""
           val host = url.host ?: ""
-          if (host == "afterlane.onrender.com") {
+          if (scheme == "https" && (host == "afterlane.vercel.app" || host == "afterlane.onrender.com")) {
             if (url.path?.endsWith(".apk") == true) return true
             return false
           }
-          startActivity(Intent(Intent.ACTION_VIEW, url))
+          if (scheme == "https" || scheme == "http") {
+            try {
+              startActivity(Intent(Intent.ACTION_VIEW, url))
+            } catch (_: android.content.ActivityNotFoundException) {
+            }
+          }
           return true
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
           super.onPageFinished(view, url)
           val parsedHost = url?.let { Uri.parse(it).host }
-          if (!pageLoaded && parsedHost == "afterlane.onrender.com") {
+          if (!pageLoaded && (parsedHost == "afterlane.vercel.app" || parsedHost == "afterlane.onrender.com")) {
             pageLoaded = true
             splashOverlay.animate().alpha(0f).setDuration(280).withEndAction {
               splashOverlay.visibility = View.GONE

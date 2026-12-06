@@ -59,6 +59,35 @@ export function normalizeSocketUrl(input) {
   }
 }
 
+export function advanceSyncedEntity(car, entry, snapNow, dt, now) {
+  const entryStation = entry.station ?? entry.distance ?? 0;
+  const entryOffset = entry.offset ?? entry.x ?? 0;
+  const entrySpeed = entry.speed || 0;
+  if (car.snapNow !== snapNow) {
+    const snapDt = car.snapNow != null ? T.MathUtils.clamp((snapNow - car.snapNow) / 1000, 0.015, 0.3) : 0.04;
+    car.latVel = car.snapNow != null ? T.MathUtils.clamp(((entryOffset - car.snapOffset) / snapDt) * 0.7, -8, 8) : 0;
+    car.snapNow = snapNow;
+    car.snapReceivedAt = now;
+    car.snapStation = entryStation;
+    car.snapOffset = entryOffset;
+    car.snapSpeed = entrySpeed;
+  }
+  const sinceSnap = T.MathUtils.clamp((now - car.snapReceivedAt) / 1000, 0, 0.16);
+  const predictedStation = car.snapStation + car.snapSpeed * sinceSnap;
+  const predictedOffset = T.MathUtils.clamp(car.snapOffset + car.latVel * Math.min(sinceSnap, 0.06), -7.25, 7.25);
+  const stationGap = Math.abs(predictedStation - car.station);
+  if (stationGap > 18 || Math.abs(predictedOffset - car.offset) > 5.5) {
+    car.station = predictedStation;
+    car.offset = predictedOffset;
+    car.displaySpeed = entrySpeed;
+  } else {
+    car.displaySpeed = T.MathUtils.damp(car.displaySpeed ?? entrySpeed, entrySpeed, 14, dt);
+    const deadReckoned = car.station + car.displaySpeed * dt;
+    car.station = T.MathUtils.damp(deadReckoned, predictedStation, 10, dt);
+    car.offset = T.MathUtils.damp(car.offset, predictedOffset, 15, dt);
+  }
+}
+
 export function connectRooms(scene, settings, hooks) {
   const panel = document.querySelector('#panel');
   const content = document.querySelector('#panel-content');
@@ -606,24 +635,40 @@ export function connectRooms(scene, settings, hooks) {
     return sprite;
   }
 
-  function sync(map, entries, distance, dt, create, now = performance.now()) {
+  function sync(map, entries, distance, dt, create, snapNow = 0, now = performance.now()) {
     const ids = new Set(entries.map(entry => entry.id));
     for (const [id, car] of map) if (!ids.has(id)) { remove(car); map.delete(id); }
     for (const entry of entries) {
       const station = entry.station ?? entry.distance;
       const offset = entry.offset ?? entry.x;
-      if (!map.has(entry.id)) map.set(entry.id, { ...create(entry), station, offset, prevSpeed: entry.speed || 0, flameLevel: 0 });
+      if (!map.has(entry.id)) {
+        map.set(entry.id, {
+          ...create(entry),
+          station,
+          offset,
+          displaySpeed: entry.speed || 0,
+          prevSpeed: entry.speed || 0,
+          visualTurn: entry.turn ?? playerTurn(entry.steering ?? 0, entry.speed || 0),
+          latVel: 0,
+          snapNow: null,
+          snapReceivedAt: now,
+          snapStation: station,
+          snapOffset: offset,
+          snapSpeed: entry.speed || 0,
+          flameLevel: 0,
+        });
+      }
       const car = map.get(entry.id);
       const previousStation = car.station, previousOffset = car.offset;
-      const predictedStation = car.station + (entry.speed || 0) * Math.min(dt, 0.1);
-      car.station = T.MathUtils.damp(predictedStation, station, 18, dt);
-      car.offset = T.MathUtils.damp(car.offset, offset, 18, dt);
+      advanceSyncedEntity(car, entry, snapNow, dt, now);
       car.headlights = entry.headlights !== false;
       const position = roadPosition(car.station, car.offset);
       car.body.position.set(position.x - roadX(distance), 0, position.z + distance);
       const travel = car.station - previousStation;
       const steer = entry.steering ?? T.MathUtils.clamp((car.offset - previousOffset) * 3 / Math.max(.05, Math.abs(travel)), -1, 1);
-      car.body.rotation.y = position.heading + (entry.turn ?? playerTurn(steer, entry.speed));
+      const targetTurn = entry.turn ?? playerTurn(steer, car.displaySpeed);
+      car.visualTurn = T.MathUtils.damp(car.visualTurn ?? targetTurn, targetTurn, 16, dt);
+      car.body.rotation.y = position.heading + car.visualTurn;
       car.updateModel?.(Math.abs(car.station - distance));
       car.flashSignal?.(entry.signal, entry.signalAge ?? 0);
       car.animateWheels(Math.abs(travel) < 4 ? travel : 0, steer);
@@ -642,7 +687,7 @@ export function connectRooms(scene, settings, hooks) {
 
   function createRemoteVehicle(p) {
     const vehicle = vehicles[p.vehicle] ?? vehicles[0];
-    const dims = dimensions[vehicle.type] ?? { width: 1.9, height: 1.45, length: 4.3 };
+    const dims = dimensions(vehicle.type, vehicle.style);
     const car = vehicleBody(scene, vehicle.type, p.color, vehicle.style);
     const exhaust = vehicle.electric ? null : createExhaustFlames(car.body);
     const nameTag = createNameTagSprite(p.name);
@@ -692,14 +737,16 @@ export function connectRooms(scene, settings, hooks) {
     get score() { return state?.players.find(player => player.id === socket?.id)?.score || 0; },
     get vehicle() { return selectedVehicle; },
     send(now, drive) {
-      if (!socket || !this.canDrive || now - lastSent < 33) return;
+      if (!socket || !this.canDrive || now - lastSent < 20) return;
       lastSent = now;
       socket.volatile.emit('drive', drive);
     },
     render(distance, dt) {
       if (!state || !socket) return;
-      sync(remote, state.players.filter(p => p.id !== socket.id), distance, dt, createRemoteVehicle);
-      sync(npcs, state.npcs, distance, dt, p => trafficVehicle(scene, ...trafficSpecs[p.type]));
+      const now = performance.now();
+      const snapNow = state.now ?? 0;
+      sync(remote, state.players.filter(p => p.id !== socket.id), distance, dt, createRemoteVehicle, snapNow, now);
+      sync(npcs, state.npcs, distance, dt, p => trafficVehicle(scene, ...trafficSpecs[p.type]), snapNow, now);
     },
     visitVisible(visit) {
       for (const car of remote.values()) visit(car);

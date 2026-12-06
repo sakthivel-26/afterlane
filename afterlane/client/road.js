@@ -52,29 +52,29 @@ function enableRoadWaterReflection(material) {
       }
       float roadPuddle(vec2 p){
         float n = 0.62*roadNoise(p*0.095) + 0.38*roadNoise(p*0.24 + 4.7);
-        return smoothstep(0.38, 0.85, n) * 0.55;
+        return smoothstep(0.52, 0.90, n) * 0.22;
       }\n` + shader.fragmentShader.replace(
       '#include <roughnessmap_fragment>',
       `#include <roughnessmap_fragment>
       vec2 wetCoord = vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin);
       float wetPuddle = roadPuddle(wetCoord) * uRoadWet;
-      float wetMirror = 0.25 + 0.75 * clamp(uSkyGlow + uDaylight, 0.0, 1.0);
-      roughnessFactor = mix(roughnessFactor, 0.26, wetPuddle * wetMirror);`,
+      float wetMirror = 0.20 + 0.45 * clamp(uSkyGlow + uDaylight, 0.0, 1.0);
+      roughnessFactor = mix(roughnessFactor, 0.56, wetPuddle * wetMirror);`,
     ).replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-      diffuseColor.rgb *= 1.0 - 0.44 * uRoadWet * (0.35 + 0.65 * roadPuddle(vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin)));`,
+      diffuseColor.rgb *= 1.0 - 0.28 * uRoadWet * (0.35 + 0.65 * roadPuddle(vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin)));`,
     ).replace(
       '#include <lights_fragment_end>',
       `#include <lights_fragment_end>
       if (uRoadWet > 0.005) {
         vec3 viewDir = normalize(vViewPosition);
-        float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.2);
+        float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.4);
         float lampBand = pow(max(0.0, cos((vRoadWorld.z - uRoadOrigin) * 0.1745)), 7.0) * smoothstep(1.5, 7.2, abs(vRoadWorld.x));
-        vec3 skyRefl = mix(vec3(0.008, 0.014, 0.024) * uSkyGlow, vec3(0.24, 0.32, 0.42), uDaylight);
-        vec3 cityRefl = vec3(1.0, 0.65, 0.32) * (0.16 + 0.68 * lampBand) * uSkyGlow * (1.0 - 0.65 * uDaylight);
+        vec3 skyRefl = mix(vec3(0.005, 0.009, 0.015) * uSkyGlow, vec3(0.11, 0.15, 0.20), uDaylight);
+        vec3 cityRefl = vec3(1.0, 0.65, 0.32) * (0.08 + 0.32 * lampBand) * uSkyGlow * (1.0 - 0.72 * uDaylight);
         float sheen = roadPuddle(vec2(vRoadWorld.x, vRoadWorld.z - uRoadOrigin)) * uRoadWet;
-        reflectedLight.indirectSpecular += (skyRefl + cityRefl) * sheen * (0.22 + 0.92 * fresnel);
+        reflectedLight.indirectSpecular += (skyRefl + cityRefl) * sheen * (0.07 + 0.26 * fresnel);
       }`,
     );
   };
@@ -526,15 +526,15 @@ export function buildRoad(scene, plants, junctionAsset) {
   let cropDensity = .75;
 
   const update = (distance, wet, progress, now = 0, daylight = 0, skyGlow = .88) => {
-    asphalt.roughness = 1 - wet * .64;
-    concrete.roughness = .86 - wet * .39;
-    asphalt.normalScale.setScalar(.60 - wet * .24);
-    concrete.normalScale.setScalar(.54 - wet * .16);
+    asphalt.roughness = 1 - wet * .30;
+    concrete.roughness = .88 - wet * .16;
+    asphalt.normalScale.setScalar(.60 - wet * .16);
+    concrete.normalScale.setScalar(.54 - wet * .10);
     roadWaterUniforms.uRoadWet.value = wet;
     roadWaterUniforms.uRoadOrigin.value = distance;
     roadWaterUniforms.uDaylight.value = daylight;
     roadWaterUniforms.uSkyGlow.value = skyGlow;
-    poolMaterial.uniforms.strength.value = .068 + wet * .063;
+    poolMaterial.uniforms.strength.value = .034 + wet * .028;
     water.update(distance, wet, now);
 
     const index = Math.floor(distance / length), origin = roadX(distance);
@@ -831,13 +831,14 @@ export function buildRoad(scene, plants, junctionAsset) {
 
 export function buildSky(scene) {
   const cover = { value: 0 }, glow = { value: 0 }, flash = { value: 0 }, sun = { value: 0 };
+  const morning = { value: 0 }, evening = { value: 0 };
   const cloudTime = { value: 0 };
   const radius = isMobileDevice ? 275 : 350;
   const sky = new T.Mesh(new T.SphereGeometry(radius, 24, 12), new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false, fog: false, uniforms: { cover, glow, flash, sun, cloudTime },
+    side: T.BackSide, depthWrite: false, fog: false, uniforms: { cover, glow, flash, sun, morning, evening, cloudTime },
     vertexShader: 'varying vec3 direction; void main(){direction=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
     fragmentShader: `varying vec3 direction;
-      uniform float cover,glow,flash,sun,cloudTime;
+      uniform float cover,glow,flash,sun,morning,evening,cloudTime;
       float cell(vec2 p) {
         return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);
       }
@@ -874,34 +875,58 @@ export function buildSky(scene) {
         vec3 cloud = mix(vec3(.003,.0055,.009),vec3(.013,.019,.030),horizon)*(1.+density*.25);
         vec3 color = mix(clear,cloud,min(1.,cover*1.6))*(.57+.43*glow);
         color += vec3(.027,.016,.009)*skyglow;
+        float starSeed = cell(floor(ray.xz/max(0.08,elevation)*155.0));
+        float stars = smoothstep(.991,.9995,starSeed)*smoothstep(.08,.38,elevation)*(1.-cover)*(1.-min(1.,sun*2.2));
+        color += vec3(.58,.68,.88)*stars;
         float angular = distance(ray,normalize(vec3(-.24,.15,-1.)));
         float moon = (1.-step(.01,cover))*(1.-sun);
         color += moon*vec3(.051,.046,.039)*exp(-angular*66.);
         color += moon*vec3(.51,.47,.37)*(1.-smoothstep(.006,.009,angular));
-        vec3 sunDirection = normalize(vec3(-.36,mix(.14,.46,sun),-1.));
+        float sunHeight = mix(mix(.14,.46,sun),.20,morning);
+        sunHeight = mix(sunHeight,.11,evening);
+        float sunSide = mix(-.36,-.44,morning);
+        sunSide = mix(sunSide,-.30,evening);
+        vec3 sunDirection = normalize(vec3(sunSide,sunHeight,-1.));
         float sunAngle = distance(ray,sunDirection);
         float light = exp(-sunAngle*2.5)*(1.-cover);
-        vec3 day = mix(vec3(.11,.37,.76),vec3(.62,.76,.88),horizon);
-        day += vec3(.34,.25,.14)*light;
+        vec3 zenith = mix(vec3(.11,.37,.76),vec3(.16,.44,.76),morning);
+        zenith = mix(zenith,vec3(.22,.10,.23),evening);
+        vec3 horizonTint = mix(vec3(.62,.76,.88),vec3(.92,.76,.36),morning);
+        horizonTint = mix(horizonTint,vec3(.88,.24,.14),evening);
+        vec3 day = mix(zenith,horizonTint,horizon);
+        vec3 coronaColor = mix(vec3(.34,.25,.14),vec3(.64,.48,.12),morning);
+        coronaColor = mix(coronaColor,vec3(.68,.18,.08),evening);
+        day += coronaColor*light;
         vec3 gray = mix(vec3(.145,.18,.235),vec3(.32,.37,.40),horizon);
         vec3 daytime = mix(day,gray,smoothstep(.06,.83,cover));
         vec3 litCloud = mix(vec3(.88,.89,.91),vec3(.60,.64,.70),thickness);
+        litCloud = mix(litCloud,vec3(.98,.86,.52),morning*(1.-thickness*.65));
+        litCloud = mix(litCloud,vec3(.86,.32,.22),evening*(1.-thickness*.55));
         vec3 rainCloud = mix(vec3(.34,.38,.43),vec3(.13,.165,.205),thickness);
-        daytime = mix(daytime,vec3(.74,.82,.88),streaks);
-        daytime = mix(daytime,mix(litCloud,rainCloud,cover)+vec3(.24,.17,.08)*light,cloudMask);
-        daytime += vec3(.52,.38,.20)*(1.-cloudMask)*(1.-smoothstep(.009,.018,sunAngle))*(1.-cover);
+        vec3 streakTint = mix(vec3(.74,.82,.88),vec3(.96,.83,.50),morning);
+        streakTint = mix(streakTint,vec3(.90,.36,.26),evening);
+        daytime = mix(daytime,streakTint,streaks);
+        daytime = mix(daytime,mix(litCloud,rainCloud,cover)+coronaColor*.72*light,cloudMask);
+        vec3 discColor = mix(vec3(.52,.38,.20),vec3(1.0,.86,.30),morning);
+        discColor = mix(discColor,vec3(1.0,.28,.12),evening);
+        float discRadius = mix(.018,.028,max(morning,evening));
+        daytime += discColor*(1.-cloudMask)*(1.-smoothstep(.009,discRadius,sunAngle))*(1.-cover);
         float golden = (1.-smoothstep(.25,.85,sun))*sun;
-        daytime += vec3(.55,.27,.09)*horizon*exp(-sunAngle*1.4)*(1.-cover*.6)*(.45 + golden);
+        vec3 horizonBloom = mix(vec3(.55,.27,.09),vec3(.78,.54,.12),morning);
+        horizonBloom = mix(horizonBloom,vec3(.86,.18,.09),evening);
+        daytime += horizonBloom*horizon*exp(-sunAngle*1.4)*(1.-cover*.6)*(.45 + golden + .75*max(morning,evening));
         color = mix(color,daytime,sun)+vec3(.052,.067,.085)*flash;
         gl_FragColor = vec4(color,1.);
       }`
   }));
   scene.add(sky);
-  return (wet, district, lightning, daylight = 0, elapsed = 0) => {
+  return (wet, district, lightning, daylight = 0, elapsed = 0, skyPhase = null) => {
     cover.value = wet;
     glow.value = district;
     flash.value = lightning;
     sun.value = daylight;
+    morning.value = skyPhase?.morningGlow ?? 0;
+    evening.value = skyPhase?.eveningGlow ?? 0;
     cloudTime.value = elapsed;
   };
 }

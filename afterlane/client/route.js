@@ -63,17 +63,21 @@ const smooth = value => {
 
 export function weatherAt(seconds, setting = 'Clear Day') {
   if (setting !== 'Dynamic') {
-    if (setting === 'Clear Day' || setting === 'Clear') return { weather: 'Clear', daylight: 1 };
-    if (setting === 'Clear Night') return { weather: 'Clear', daylight: 0 };
-    if (setting === 'Rainy Night') return { weather: 'Heavy rain', daylight: 0 };
-    if (setting === 'Light rain') return { weather: 'Light rain', daylight: .48 };
-    if (setting === 'Heavy rain') return { weather: 'Heavy rain', daylight: .26 };
-    if (setting === 'Thunderstorm') return { weather: 'Thunderstorm', daylight: .14 };
-    return { weather: setting, daylight: 1 };
+    if (setting === 'Morning') return { weather: 'Clear', daylight: .84, morningGlow: 1, eveningGlow: 0 };
+    if (setting === 'Evening Sunset') return { weather: 'Clear', daylight: .44, morningGlow: 0, eveningGlow: 1 };
+    if (setting === 'Clear Day' || setting === 'Clear') return { weather: 'Clear', daylight: 1, morningGlow: 0, eveningGlow: 0 };
+    if (setting === 'Clear Night') return { weather: 'Clear', daylight: 0, morningGlow: 0, eveningGlow: 0 };
+    if (setting === 'Rainy Night') return { weather: 'Heavy rain', daylight: 0, morningGlow: 0, eveningGlow: 0 };
+    if (setting === 'Light rain') return { weather: 'Light rain', daylight: .48, morningGlow: 0, eveningGlow: 0 };
+    if (setting === 'Heavy rain') return { weather: 'Heavy rain', daylight: .26, morningGlow: 0, eveningGlow: 0 };
+    if (setting === 'Thunderstorm') return { weather: 'Thunderstorm', daylight: .14, morningGlow: 0, eveningGlow: 0 };
+    return { weather: setting, daylight: 1, morningGlow: 0, eveningGlow: 0 };
   }
   const time = (seconds + 145) % 360;
   const daylight = smooth((time - 92) / 38) * (1 - smooth((time - 306) / 43));
+  const morningGlow = smooth((time - 82) / 20) * (1 - smooth((time - 134) / 30));
+  const eveningGlow = smooth((time - 270) / 22) * (1 - smooth((time - 322) / 26));
   const weather = time < 41 || (time >= 183 && time < 226) ? 'Light rain' :
     time >= 287 && time < 316 ? 'Heavy rain' : time >= 316 && time < 337 ? 'Thunderstorm' : 'Clear';
-  return { weather, daylight };
+  return { weather, daylight, morningGlow, eveningGlow };
 }

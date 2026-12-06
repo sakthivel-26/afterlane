@@ -274,7 +274,7 @@ export function drivingEffects(renderer, scene, camera) {
     },
     dispose,
     render(now, speed, quality, daylight = 0) {
-      if (isMobileDevice || (quality !== 'High' && quality !== 'Ultra')) {
+      if (isMobileDevice || quality !== 'Ultra') {
         dispose();
         renderer.render(scene, camera);
         return;

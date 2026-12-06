@@ -134,6 +134,15 @@ try {
   start.disabled = false;
   if (playMissions) playMissions.disabled = false;
   loadingScreen?.classList.add('is-hidden');
+  if (typeof navigator !== 'undefined' && navigator.onLine !== false) {
+    fetch('/multiplayer-config.json', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(cfg => {
+        const wakeUrl = cfg?.defaultServer;
+        if (wakeUrl) void fetch(`${wakeUrl}/healthz`, { mode: 'no-cors', cache: 'no-store' }).catch(() => {});
+      })
+      .catch(() => {});
+  }
 } catch (cause) {
   loadingScreen?.classList.add('is-hidden');
   error.textContent = renderer
@@ -147,7 +156,7 @@ try {
 }
 
 function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, initialCarAsset = null) {
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2.35));
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 1.5));
   renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.outputColorSpace = T.SRGBColorSpace;
   viewport.append(renderer.domElement);
@@ -161,9 +170,13 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   pmrem.dispose();
   const forestFog = new T.Color(0x020306), townFog = new T.Color(0x0b121b);
   const dayFog = new T.Color(0xc2dcf2), snowFog = new T.Color(0xb1bfcd);
+  const morningFog = new T.Color(0xf0ce7c), eveningFog = new T.Color(0xc44b39);
   const nightSky = new T.Color(0x0e1626), sunSky = new T.Color(0xdcf0ff);
+  const morningSkyTint = new T.Color(0xfff0b2), eveningSkyTint = new T.Color(0xf2795e);
   const nightGround = new T.Color(0x09080b), sunGround = new T.Color(0xc6a982);
   const nightKeyColor = new T.Color(0x45587c), sunColor = new T.Color(0xfff1cc);
+  const morningSunColor = new T.Color(0xffe178), eveningSunColor = new T.Color(0xff724c);
+  const skyFogBlend = new T.Color(), skyAmbBlend = new T.Color(), keyTargetColor = new T.Color();
   scene.fog = new T.FogExp2(dayFog, isAndroidApp ? .006 : .004);
   const ambient = new T.HemisphereLight(0xc6d7fc, 0x79624b, .9);
   scene.add(ambient);
@@ -1295,25 +1308,27 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
   const eye = new T.Vector3();
   const aim = new T.Vector3();
   const mirrorOffset = new T.Vector3();
-  const rearView = new T.PerspectiveCamera(47,2,.16,200);
+  const rearView = new T.PerspectiveCamera(47,2,.16,130);
   const TIER_MAX_DPR = isMobileDevice
-    ? { Low: 1.0, Medium: 1.25, High: 1.5, Ultra: 1.5 }
-    : { Low: 1.0, Medium: 1.65, High: 2.35, Ultra: 3.0 };
+    ? { Low: 1.0, Medium: 1.15, High: 1.35, Ultra: 1.5 }
+    : { Low: 1.0, Medium: 1.25, High: 1.5, Ultra: 2.0 };
   const SHADOW_SIZES = isMobileDevice
-    ? { Low: 0, Medium: 0, High: 768, Ultra: 1024 }
-    : { Low: 0, Medium: 512, High: 1024, Ultra: 2048 };
+    ? { Low: 0, Medium: 0, High: 512, Ultra: 768 }
+    : { Low: 0, Medium: 512, High: 768, Ultra: 1024 };
   const MIRROR_INTERVALS = isMobileDevice
-    ? { Low: 6, Medium: 4, High: 3, Ultra: 2 }
-    : { Low: 6, Medium: 4, High: 2, Ultra: 2 };
+    ? { Low: 8, Medium: 5, High: 4, Ultra: 3 }
+    : { Low: 8, Medium: 5, High: 3, Ultra: 2 };
   const STEP_DOWN_TIER = { Ultra: 'High', High: 'Medium', Medium: 'Low' };
   const WEATHER_WET = { Clear: 0, 'Light rain': .42, 'Heavy rain': .78, Thunderstorm: 1, Snow: 0 };
   const BEAM_INTENSITY = [0, 980, 2100];
-  let currentDpr = 1, maxTierDpr = isMobileDevice ? 1.25 : 2.35, activeShadowSize = 0;
+  let currentDpr = 1, maxTierDpr = isMobileDevice ? 1.15 : 1.5, activeShadowSize = 0;
   let lastRenderAt = 0, emaFrameMs = 16.67, emaWorkMs = 10, autoQualityStepDown = false;
   let thermalHighSince = 0, thermalCooldownUntil = 0;
 
   // Pre-allocated animation loop structs and callbacks to keep stepScene zero-GC.
-  const missionClimate = { weather: 'Clear', daylight: 0 };
+  const missionClimate = { weather: 'Clear', daylight: 0, morningGlow: 0, eveningGlow: 0 };
+  const skyPhaseState = { morningGlow: 0, eveningGlow: 0 };
+  let smoothBob = 0, smoothFov = 63;
   const driveIn = { speed: 0, gear: 1, rpm: 850 };
   const driveParams = { dt: 0, throttle: 0, braking: 0, handbrake: 0, wet: 0, limit: 0, automatic: true, clutch: 1, traction: 1 };
   const steerIn = { yaw: 0, yawRate: 0, lateralSpeed: 0, steerAngle: 1 };
@@ -1425,7 +1440,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
           key.shadow.mapSize.set(activeShadowSize, activeShadowSize);
         }
       }
-      if (isMobileDevice || (quality !== 'High' && quality !== 'Ultra')) effects.dispose?.();
+      if (isMobileDevice || quality !== 'Ultra') effects.dispose?.();
       if (firstSetup || Math.abs(nextDpr - currentDpr) >= .01) {
         currentDpr = nextDpr;
         renderer.setPixelRatio(currentDpr);
@@ -1449,7 +1464,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     }
     const snowy = district.kind==='ice' || climate.weather==='Snow';
     const weather = snowy ? 'Snow' : district.kind==='desert' ? 'Clear' : climate.weather;
-    const {daylight} = climate;
+    const { daylight, morningGlow = 0, eveningGlow = 0 } = climate;
+    skyPhaseState.morningGlow = snowy ? 0 : morningGlow;
+    skyPhaseState.eveningGlow = snowy ? 0 : eveningGlow;
     const wet = WEATHER_WET[weather] ?? 0;
     if (snowy || district.kind === 'desert') {
       roadWetHold = 0;
@@ -1587,7 +1604,9 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     rig.updateMatrixWorld(true);
     car.cabin.visible = mode === 0;
     car.exterior.visible = mode !== 0;
-    const bob = playing ? Math.sin(now*.019)*Math.min(Math.abs(speed)/3200,.014) : 0;
+    const rawBob = playing ? Math.sin(now*.011)*Math.min(Math.abs(speed)/(mode===0 ? 8500 : 4200),mode===0 ? .0024 : .006) : 0;
+    smoothBob = T.MathUtils.damp(smoothBob, rawBob, 14, dt);
+    const bob = smoothBob;
     const targetZoom = !playing ? 0 : accelerating ? .42 : -.28;
     chaseZoom = T.MathUtils.damp(chaseZoom,targetZoom,accelerating ? 4.5 : 5.2,dt);
     chaseHeading = T.MathUtils.damp(chaseHeading,heading+yaw*.52,7.5,dt);
@@ -1637,14 +1656,17 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     car.updateGlass(now,mode===0 ? wet : 0,speed,sweep);
     const flash = weather === 'Thunderstorm' ? Math.pow(Math.max(0, Math.cos(gameTime*.57)), 180) : 0;
     const sunBlend = daylight * (1 - wet * .55);
-    updateSky(snowy ? .53 : wet,neighborhoodLight,flash,daylight,rooms.active ? rooms.elapsed : gameTime);
-    scene.fog.color.copy(forestFog).lerp(townFog,neighborhoodLight).lerp(snowy ? snowFog : dayFog,daylight*.92);
+    updateSky(snowy ? .53 : wet,neighborhoodLight,flash,daylight,rooms.active ? rooms.elapsed : gameTime,skyPhaseState);
+    skyFogBlend.copy(snowy ? snowFog : dayFog).lerp(morningFog, skyPhaseState.morningGlow).lerp(eveningFog, skyPhaseState.eveningGlow);
+    scene.fog.color.copy(forestFog).lerp(townFog,neighborhoodLight).lerp(skyFogBlend,daylight*.92);
     scene.fog.density = Math.max(isMobileDevice ? .0034 : .0024, .0066+wet*.0034+(snowy ? .0026 : 0)-daylight*(isMobileDevice ? .0032 : .0042));
-    ambient.color.copy(nightSky).lerp(sunSky, sunBlend);
+    skyAmbBlend.copy(sunSky).lerp(morningSkyTint, skyPhaseState.morningGlow).lerp(eveningSkyTint, skyPhaseState.eveningGlow);
+    ambient.color.copy(nightSky).lerp(skyAmbBlend, sunBlend);
     ambient.groundColor.copy(nightGround).lerp(sunGround, sunBlend);
     ambient.intensity = .016+neighborhoodLight*.20+daylight*1.04;
     scene.environmentIntensity = .004+neighborhoodLight*.04+daylight*.34;
-    key.color.copy(nightKeyColor).lerp(sunColor, sunBlend);
+    keyTargetColor.copy(sunColor).lerp(morningSunColor, skyPhaseState.morningGlow).lerp(eveningSunColor, skyPhaseState.eveningGlow);
+    key.color.copy(nightKeyColor).lerp(keyTargetColor, sunBlend);
     key.intensity = .006+neighborhoodLight*.07+daylight*(1.76-wet*.75);
     moon.intensity = (.022+neighborhoodLight*.15)*(1-wet*.85)*(1-daylight)+flash*4.5;
     renderer.toneMappingExposure = .72+neighborhoodLight*.12+daylight*.14;
@@ -1693,9 +1715,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       lastFlash = flash>.8;
     }
     const baseFov = camera.aspect < 1.25 ? 74 : 63;
-    const fov = baseFov + (mode === 2 ? Math.min(Math.abs(speed)*.022,2.0) : Math.abs(speed)*.055);
-    if (Math.abs(camera.fov - fov) > .015) {
-      camera.fov = fov;
+    const targetFov = baseFov + (mode === 2 ? Math.min(Math.abs(speed)*.022,2.0) : Math.abs(speed)*.042);
+    smoothFov = T.MathUtils.damp(smoothFov, targetFov, 10, dt);
+    if (Math.abs(camera.fov - smoothFov) > .015) {
+      camera.fov = smoothFov;
       camera.updateProjectionMatrix();
     }
     if (garagePanel.open || renderer.getContext().isContextLost()) return;
@@ -1711,7 +1734,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       key.target.position.set(sx, 0, sz);
       key.position.set(sx - 14, 24, sz - 14);
       key.target.updateMatrixWorld();
-      if ((frame & 1) === 0) renderer.shadowMap.needsUpdate = true;
+      if ((frame % 3) === 0) renderer.shadowMap.needsUpdate = true;
     }
     const mirrorSkip = MIRROR_INTERVALS[quality] || 1;
     frame++;
@@ -1731,7 +1754,7 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
       renderer.shadowMap.enabled = shadowsActive;
     }
     const afterMirrorCalls = renderer.info.render.calls;
-    const useEffects = !isMobileDevice && (quality === 'High' || quality === 'Ultra');
+    const useEffects = !isMobileDevice && quality === 'Ultra';
     if (!useEffects) renderer.render(scene, camera);
     else effects.render(now, Math.abs(speed), quality, daylight);
     const renderMs = performance.now() - renderStart;
@@ -1807,10 +1830,10 @@ function run(renderer, plants, driverHand, junctionAsset, initialIndex = 0, init
     };
   };
   setTimeout(()=>{
-    const canPrewarm = () => !garagePanel.open && !options.editingControls && (!playing || emaFrameMs < 38);
+    const canPrewarm = () => !garagePanel.open && !options.editingControls && (!playing || emaFrameMs < 21);
     const slowPrewarm = () => playing;
     updateRoad.prewarmRemaining?.(canPrewarm, slowPrewarm)?.catch(() => {});
     traffic.preload(canPrewarm, slowPrewarm).catch(() => {});
-  },400);
+  },250);
   renderer.setAnimationLoop(stepScene);
 }
